@@ -1,5 +1,6 @@
+import type { CoachLibraryTemplateApi, CoachLibraryTemplateRecord } from './lib/coach-library-template-api'
 import type { CoachWorkoutResetApi } from './lib/coach-workout-reset-api'
-import type { CoachBuilderNavigation, CoachExcelBetaReview } from './CoachCycleDraftWorkspace'
+import type { CoachBuilderNavigation, CoachExcelBetaReview, OpenLibraryTemplate } from './CoachCycleDraftWorkspace'
 import type { createCoachExcelPublishApi } from './lib/coach-excel-publish-api'
 import type { createCoachExcelPreviewApi } from './lib/coach-excel-preview-api'
 import { ManualTabList } from './ManualTabList'
@@ -45,12 +46,14 @@ import { PwaPairingApiError, type AthleteConnectionStatus, type PwaPairingCoachA
 import { buildProgramExportSheets, downloadProgramXlsx, type ExportDay } from './lib/program-xlsx'
 import './rich-day-compact.css'
 
-type Props = CyclePreviewV2Props & { api: ConnectedCoachApi & Partial<ConnectedCoachApiV4> & Partial<Phase5CorrectionApi> & Partial<Phase55DashboardReadsApi> & Partial<Phase55AssignmentLifecycleApi> & Partial<Phase55WorkoutTemplateLibraryApi> & Partial<Phase6ProgramArchiveApi> & Partial<Phase9ActivityApi> & Partial<PwaPairingCoachApi> & Partial<OwnerOnboardingApi> & Partial<October18CoachApi & CoachWorkoutResetApi>; cycleExcelPublishApi?: ReturnType<typeof createCoachExcelPublishApi> | null; cycleExcelPreviewApi?: ReturnType<typeof createCoachExcelPreviewApi> | null; cyclePublishPreviewApi?: Pick<ReturnType<typeof createCoachCyclePublishApi>, 'preview'> | null; cycleTemplateApi?: ReturnType<typeof createCoachCycleTemplateApi> | null; cycleDraftApi?: ReturnType<typeof createCoachCycleDraftApi> | null; coachDisplayName?: string; onCoachNameSaved?(value: string): void; onSignOut(): void; theme?: Theme; onToggleTheme?: () => void; enablePhase5Corrections?: boolean; enablePhase55DashboardReads?: boolean; enablePhase55AssignmentLifecycle?: boolean; enablePhase55TemplateLibrary?: boolean; enablePhase6ProgramArchive?: boolean; enablePwaPairing?: boolean }
+type Props = CyclePreviewV2Props & { api: ConnectedCoachApi & Partial<ConnectedCoachApiV4> & Partial<Phase5CorrectionApi> & Partial<Phase55DashboardReadsApi> & Partial<Phase55AssignmentLifecycleApi> & Partial<Phase55WorkoutTemplateLibraryApi> & Partial<Phase6ProgramArchiveApi> & Partial<Phase9ActivityApi> & Partial<PwaPairingCoachApi> & Partial<OwnerOnboardingApi> & Partial<October18CoachApi & CoachWorkoutResetApi>; cycleExcelPublishApi?: ReturnType<typeof createCoachExcelPublishApi> | null; cycleExcelPreviewApi?: ReturnType<typeof createCoachExcelPreviewApi> | null; cyclePublishPreviewApi?: Pick<ReturnType<typeof createCoachCyclePublishApi>, 'preview'> | null; cycleTemplateApi?: ReturnType<typeof createCoachCycleTemplateApi> | null; libraryTemplateApi?: CoachLibraryTemplateApi | null; cycleDraftApi?: ReturnType<typeof createCoachCycleDraftApi> | null; coachDisplayName?: string; onCoachNameSaved?(value: string): void; onSignOut(): void; theme?: Theme; onToggleTheme?: () => void; enablePhase5Corrections?: boolean; enablePhase55DashboardReads?: boolean; enablePhase55AssignmentLifecycle?: boolean; enablePhase55TemplateLibrary?: boolean; enablePhase6ProgramArchive?: boolean; enablePwaPairing?: boolean }
 // The spreadsheet engine is excluded from default-off production builds.
 const CoachCycleDraftWorkspace = import.meta.env.VITE_COACH_CYCLE_DRAFTS_ENABLED === 'enabled'
   ? lazy(() => import('./CoachCycleDraftWorkspace')) : null
 const CoachBuilderStart = CoachCycleDraftWorkspace
   ? lazy(() => import('./CoachCycleDraftWorkspace').then(module => ({ default: module.CoachBuilderStart }))) : null
+const CoachLibraryTemplateWorkspace = CoachCycleDraftWorkspace
+  ? lazy(() => import('./CoachCycleDraftWorkspace').then(module => ({ default: module.CoachLibraryTemplateWorkspace }))) : null
 const CoachCycleGeneralV4Workspace = import.meta.env.VITE_COACH_CYCLE_GENERAL_V4_ENABLED === 'enabled'
   ? lazy(() => import('./CoachCycleGeneralV4Workspace')) : null
 const createErrorText = (error: unknown) => error instanceof CoachApiError ? error.message : 'The program could not be created. Check your connection and try again.'
@@ -135,7 +138,7 @@ export default function ConnectedCoachApp(props: Props) {
   if (!isV4(props.api)) workspace = <Phase55CapabilityUnavailable onSignOut={props.onSignOut} />
   else {
   const mode = phase55CapabilityMode(Boolean(props.enablePhase55DashboardReads), Boolean(props.enablePhase55AssignmentLifecycle))
-    if (mode === 'complete' && dashboardApi && lifecycleApi) workspace = <Phase55Dashboard cycleGeneralV4Api={props.cycleGeneralV4Api} cycleGeneralV4PublicationApi={props.cycleGeneralV4PublicationApi} cycleGeneralV5PublicationApi={props.cycleGeneralV5PublicationApi} coachDisplayName={props.coachDisplayName} onCoachNameSaved={props.onCoachNameSaved} api={props.api} cycleExcelBetaReview={props.cycleExcelBetaReview} cycleDraftApi={props.cycleDraftApi ?? null} cycleExcelPublishApi={props.cycleExcelPublishApi ?? null} cycleExcelPreviewApi={props.cycleExcelPreviewApi ?? null} cycleTemplateApi={props.cycleTemplateApi ?? null} cyclePublishPreviewApi={props.cyclePublishPreviewApi ?? null} cycleCommitV2Api={props.cycleCommitV2Api} cyclePreviewV2Api={props.cyclePreviewV2Api} cyclePreviewV2AdmissionVersion={props.cyclePreviewV2AdmissionVersion} cycleOwnerSubject={props.cycleOwnerSubject} dashboardApi={dashboardApi} lifecycleApi={lifecycleApi} programArchiveApi={programArchiveApi} activityApi={activityApi} pairingApi={pairingApi} onSignOut={props.onSignOut} correctionsApi={phase5Api(props.api, Boolean(props.enablePhase5Corrections))} phase54Api={phase54Api(props.api, Boolean(props.enablePhase5Corrections))} />
+    if (mode === 'complete' && dashboardApi && lifecycleApi) workspace = <Phase55Dashboard cycleGeneralV4Api={props.cycleGeneralV4Api} cycleGeneralV4PublicationApi={props.cycleGeneralV4PublicationApi} cycleGeneralV5PublicationApi={props.cycleGeneralV5PublicationApi} coachDisplayName={props.coachDisplayName} onCoachNameSaved={props.onCoachNameSaved} api={props.api} cycleExcelBetaReview={props.cycleExcelBetaReview} cycleDraftApi={props.cycleDraftApi ?? null} libraryTemplateApi={props.libraryTemplateApi} cycleExcelPublishApi={props.cycleExcelPublishApi ?? null} cycleExcelPreviewApi={props.cycleExcelPreviewApi ?? null} cycleTemplateApi={props.cycleTemplateApi ?? null} cyclePublishPreviewApi={props.cyclePublishPreviewApi ?? null} cycleCommitV2Api={props.cycleCommitV2Api} cyclePreviewV2Api={props.cyclePreviewV2Api} cyclePreviewV2AdmissionVersion={props.cyclePreviewV2AdmissionVersion} cycleOwnerSubject={props.cycleOwnerSubject} dashboardApi={dashboardApi} lifecycleApi={lifecycleApi} programArchiveApi={programArchiveApi} activityApi={activityApi} pairingApi={pairingApi} onSignOut={props.onSignOut} correctionsApi={phase5Api(props.api, Boolean(props.enablePhase5Corrections))} phase54Api={phase54Api(props.api, Boolean(props.enablePhase5Corrections))} />
     else workspace = <Phase55CapabilityUnavailable onSignOut={props.onSignOut} />
   }
   return <>{props.theme && props.onToggleTheme && <div className="connected-theme-control"><ThemeToggle theme={props.theme} onToggle={props.onToggleTheme} /></div>}{workspace}</>
@@ -145,7 +148,7 @@ function Phase55CapabilityUnavailable({ onSignOut, onRetry }: { onSignOut(): voi
   return <main className="connected-app approved-home phase55-unavailable"><section className="signin-panel" role="status"><p className="eyebrow">WORKSPACE UPDATE</p><h1>Calendar update unavailable</h1><p>Your coach workspace is updating. Please retry shortly; program changes are unavailable until the calendar update is complete.</p>{onRetry && <button className="button outline" onClick={onRetry}>Retry</button>}<button className="text-button" onClick={onSignOut}>Sign out</button></section></main>
 }
 
-function Phase55Dashboard({ cycleExcelBetaReview, cycleGeneralV4Api, cycleGeneralV4PublicationApi, cycleGeneralV5PublicationApi, coachDisplayName, onCoachNameSaved, api, cycleDraftApi, cycleTemplateApi, cycleExcelPublishApi, cycleExcelPreviewApi, cyclePublishPreviewApi, cycleCommitV2Api, cyclePreviewV2Api, cyclePreviewV2AdmissionVersion, cycleOwnerSubject, dashboardApi, lifecycleApi, programArchiveApi, activityApi, pairingApi, correctionsApi, phase54Api, onSignOut }: CyclePreviewV2Props & { coachDisplayName?: string; onCoachNameSaved?(value: string): void; api: ConnectedCoachApiV4 & Partial<PercentageProgrammingApi & CoachOverviewApi & OwnerOnboardingApi & October18CoachApi & CoachWorkoutResetApi>; cycleExcelPublishApi: ReturnType<typeof createCoachExcelPublishApi> | null; cycleExcelPreviewApi: ReturnType<typeof createCoachExcelPreviewApi> | null; cyclePublishPreviewApi: Pick<ReturnType<typeof createCoachCyclePublishApi>, 'preview'> | null; cycleTemplateApi: ReturnType<typeof createCoachCycleTemplateApi> | null; cycleDraftApi: ReturnType<typeof createCoachCycleDraftApi> | null; dashboardApi: Phase55DashboardReadsApi; lifecycleApi: Phase55AssignmentLifecycleApi; programArchiveApi: Phase6ProgramArchiveApi | null; activityApi: Phase9ActivityApi | null; pairingApi: PwaPairingCoachApi | null; correctionsApi: Phase5CorrectionApi | null; phase54Api: Phase5CorrectionApi | null; onSignOut(): void }) {
+function Phase55Dashboard({ cycleExcelBetaReview, cycleGeneralV4Api, cycleGeneralV4PublicationApi, cycleGeneralV5PublicationApi, coachDisplayName, onCoachNameSaved, api, cycleDraftApi, libraryTemplateApi, cycleTemplateApi, cycleExcelPublishApi, cycleExcelPreviewApi, cyclePublishPreviewApi, cycleCommitV2Api, cyclePreviewV2Api, cyclePreviewV2AdmissionVersion, cycleOwnerSubject, dashboardApi, lifecycleApi, programArchiveApi, activityApi, pairingApi, correctionsApi, phase54Api, onSignOut }: CyclePreviewV2Props & { coachDisplayName?: string; onCoachNameSaved?(value: string): void; api: ConnectedCoachApiV4 & Partial<PercentageProgrammingApi & CoachOverviewApi & OwnerOnboardingApi & October18CoachApi & CoachWorkoutResetApi>; cycleExcelPublishApi: ReturnType<typeof createCoachExcelPublishApi> | null; cycleExcelPreviewApi: ReturnType<typeof createCoachExcelPreviewApi> | null; cyclePublishPreviewApi: Pick<ReturnType<typeof createCoachCyclePublishApi>, 'preview'> | null; cycleTemplateApi: ReturnType<typeof createCoachCycleTemplateApi> | null; libraryTemplateApi?: CoachLibraryTemplateApi | null; cycleDraftApi: ReturnType<typeof createCoachCycleDraftApi> | null; dashboardApi: Phase55DashboardReadsApi; lifecycleApi: Phase55AssignmentLifecycleApi; programArchiveApi: Phase6ProgramArchiveApi | null; activityApi: Phase9ActivityApi | null; pairingApi: PwaPairingCoachApi | null; correctionsApi: Phase5CorrectionApi | null; phase54Api: Phase5CorrectionApi | null; onSignOut(): void }) {
   type RosterPage = CoachDashboardRosterPageV1 | CoachDashboardRosterPageV2 | CoachDashboardRosterPageV4
   const twoScreen = import.meta.env.VITE_COACH_TWO_SCREEN === 'enabled'
   const [rosterV4Unavailable, setRosterV4Unavailable] = useState(false)
@@ -214,6 +217,7 @@ function Phase55Dashboard({ cycleExcelBetaReview, cycleGeneralV4Api, cycleGenera
   const [athleteMutation, setAthleteMutation] = useState<'add' | null>(null)
   const shellBuilder = useRef<CoachBuilderNavigation>(null)
   const newShellDraft = useRef<{ gym: string; athlete: string; id: string } | null>(null)
+  const [shellTemplate, setShellTemplate] = useState<(OpenLibraryTemplate & { gym: string; mount: string }) | null>(null)
   const shellSelection = useRef<{ gym: string; athlete: ShellAthlete } | null>(null)
   const profileWorkspace = useRef(gym)
   profileWorkspace.current = gym
@@ -251,6 +255,7 @@ function Phase55Dashboard({ cycleExcelBetaReview, cycleGeneralV4Api, cycleGenera
 
   function finishLeavingShellScreen() {
     newShellDraft.current = null
+    setShellTemplate(null)
     overviewDirty.current = false
     setOverviewActivity(null)
     setProfileFor(null)
@@ -423,6 +428,15 @@ function Phase55Dashboard({ cycleExcelBetaReview, cycleGeneralV4Api, cycleGenera
   }
   const clientShell = (content:ReactNode) => { const activeId=opening?.athlete ?? overviewClient?.athlete_id; const clientItems=[...(needs?.items??[]),...(current?.items??[])].filter((item,index,items)=>items.findIndex(candidate=>candidate.athlete_id===item.athlete_id)===index); return <div className="approved-live">{confirmDialog}<aside className="approved-client-rail" aria-label="Clients"><div className="brand">UNRACK <small>COACH</small></div><button className="text-button" onClick={()=>navigateWorkspace(()=>{setOpening(null);setOverviewFor(null)})}>← All clients</button><input aria-label="Search clients" placeholder="Search clients" value={workspaceSearch} onChange={event=>setWorkspaceSearch(event.target.value)}/><nav>{clientItems.filter(item=>item.roster_name.toLowerCase().includes(workspaceSearch.toLowerCase())).map(item=><button key={item.athlete_id} aria-current={activeId===item.athlete_id?'page':undefined} onClick={()=>navigateWorkspace(()=>{setOpening(null);setOverviewFor(item);setOverviewActivity(null)})}>{item.roster_name}</button>)}</nav>{(needs?.has_more||current?.has_more)&&<button className="text-button" onClick={()=>navigateWorkspace(()=>{setOpening(null);setOverviewFor(null)})}>Browse all clients →</button>}<button className="text-button" onClick={()=>navigateWorkspace(onSignOut)}>Sign out</button></aside><section className="approved-client-main"><div id="client-screen-panel" role="tabpanel" aria-label="Client overview">{content}</div></section></div> }
   const today = localToday()
+  function editLibraryTemplate(record: CoachLibraryTemplateRecord) {
+    if (!gym || record.gym_id !== gym || !record.can_edit) return
+    withShellLeaveGuard(() => {
+      setShellTemplate({ gym, mount: crypto.randomUUID(), id: record.template_id, revision: record.revision, savedAt: record.updated_at,
+        initial: { ...record.source, sheets: (record.source.sheets as OpenLibraryTemplate['initial']['sheets']).map(sheet => ({ ...sheet, name: record.name })),
+          intake: { ...record.source.intake, name: record.name, client: '' } } })
+      setShellRoute({ tab: 'builder', athlete: null })
+    })
+  }
   const renderCycleBuilder = (target: NonNullable<typeof cycleDraftFor>, onBack: () => void, inShell = false) => {
     if (!inShell && gym && cycleGeneralV4Api && cycleOwnerSubject && CoachCycleGeneralV4Workspace) {
       return <Suspense fallback={<p role="status">Opening private cycle workspace…</p>}>
@@ -446,6 +460,7 @@ function Phase55Dashboard({ cycleExcelBetaReview, cycleGeneralV4Api, cycleGenera
           erasedAthleteDraftApi={api} libraryClients={clients.map(item => ({ id: item.athlete_id, name: item.roster_name }))}
           {...(inShell ? {
             layout: 'two-screen' as const, navigationRef: shellBuilder,
+            libraryTemplateApi, onEditLibraryTemplate: editLibraryTemplate,
             initialDraftId: newShellDraft.current?.gym === gym && newShellDraft.current.athlete === target.athlete ? newShellDraft.current.id : undefined,
           } : {})} today={today} onBack={onBack} />
       </Suspense>
@@ -585,15 +600,26 @@ function Phase55Dashboard({ cycleExcelBetaReview, cycleGeneralV4Api, cycleGenera
     const refreshProfileRoster = () => {
       if (profileWorkspace.current === gym) refreshDashboardGroups()
     }
-    const shellCanBuild = canManageAthletes && gym && cycleDraftApi && CoachBuilderStart
-    const builder = shellCanBuild && (client ? renderCycleBuilder(cycleTarget(client), onBuilderBack, true)
-      : <Suspense fallback={<p role="status">Opening cycle setup…</p>}>
-        <CoachBuilderStart key={gym} api={cycleDraftApi} gym={gym} navigationRef={shellBuilder}
-          clients={shellAthletes.map(athlete => ({ id: athlete.item.athlete_id, name: athlete.item.roster_name }))}
-          onStarted={record => {
-            newShellDraft.current = { gym, athlete: record.athlete_id, id: record.draft_id }
-            setShellRoute({ tab: 'builder', athlete: record.athlete_id })
-          }} />
+    const builderClients = canManageAthletes ? shellAthletes.map(athlete => ({ id: athlete.item.athlete_id, name: athlete.item.roster_name })) : []
+    const openTemplate = shellTemplate?.gym === gym ? shellTemplate : null
+    const canStart = canManageAthletes || Boolean(libraryTemplateApi && selectedGym)
+    const builder = gym && cycleDraftApi && CoachBuilderStart && (client && canManageAthletes
+      ? renderCycleBuilder(cycleTarget(client), onBuilderBack, true)
+      : !canStart ? null : <Suspense fallback={<p role="status">Opening cycle setup…</p>}>
+        {openTemplate && libraryTemplateApi && CoachLibraryTemplateWorkspace
+          ? <CoachLibraryTemplateWorkspace key={openTemplate.mount} api={libraryTemplateApi} draftApi={cycleDraftApi} gym={gym}
+              template={openTemplate} clients={builderClients} erasedApi={canManageAthletes ? api : undefined}
+              navigationRef={shellBuilder} onEdit={editLibraryTemplate} onDeleted={() => setShellTemplate(null)} />
+          : <CoachBuilderStart key={gym} api={cycleDraftApi} gym={gym} navigationRef={shellBuilder}
+              clients={builderClients} libraryTemplateApi={libraryTemplateApi} erasedApi={canManageAthletes ? api : undefined}
+              onCreateTemplate={initial => {
+                const id = crypto.randomUUID()
+                setShellTemplate({ gym, mount: id, id, initial, revision: 0 })
+              }} onEditTemplate={editLibraryTemplate}
+              onStarted={record => {
+                newShellDraft.current = { gym, athlete: record.athlete_id, id: record.draft_id }
+                setShellRoute({ tab: 'builder', athlete: record.athlete_id })
+              }} />}
       </Suspense>)
     const resolvingAthlete = shellRoute.athlete && !selectedAthlete && !error
       && (gym || !gymToken) && (!canResolveAthlete || moreNeeds || moreCurrent)

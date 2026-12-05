@@ -338,6 +338,8 @@ export type CoachSheetEditorProps = {
   onDraftChange?: (draft: CoachSheetDraft) => void
   onFlushAutosave?: () => Promise<boolean>
   onSaveDraft?: (draft: CoachSheetDraft) => void | Promise<void>
+  libraryTemplates?: boolean
+  templateMode?: boolean
   clientOptions?: { id: string; name: string }[]
   localPersistence?: boolean
   serverClean?: boolean
@@ -401,7 +403,7 @@ type StructureSnapshot = {
 }
 type StructureRemoval = { week: number } | { day: string }
 
-export default function CoachSheetEditorProof({ initialDraft, cycleId, initialClientId, onDraftChange, onSaveDraft, onFlushAutosave, clientOptions, localPersistence = true, serverClean, onPublishReady, exerciseReference, percentMaxes, onConvertPercent, onSaveMax, layout = 'classic', publishBusy = false, completedWorkouts, exerciseByWeek = false, toolbarRef, onToolbarState, readOnly: locked = false, shapeLocked, onBuildDraft, intakeDisabled = false }: CoachSheetEditorProps = {}) {
+export default function CoachSheetEditorProof({ initialDraft, cycleId, initialClientId, onDraftChange, onSaveDraft, onFlushAutosave, libraryTemplates = false, templateMode = false, clientOptions, localPersistence = true, serverClean, onPublishReady, exerciseReference, percentMaxes, onConvertPercent, onSaveMax, layout = 'classic', publishBusy = false, completedWorkouts, exerciseByWeek = false, toolbarRef, onToolbarState, readOnly: locked = false, shapeLocked, onBuildDraft, intakeDisabled = false }: CoachSheetEditorProps = {}) {
   const { confirm, confirmDialog } = useConfirm()
   const twoScreen = layout === 'two-screen'
   const workspace = layout !== 'classic'
@@ -844,7 +846,9 @@ export default function CoachSheetEditorProof({ initialDraft, cycleId, initialCl
 
   async function start() {
     if (readOnly || (twoScreen && intakeDisabled)) return
-    const buildIntake = { ...intake, name: commitCycleName(true) }
+    const libraryTemplate = libraryTemplates && !intake.client
+    const name = libraryTemplate ? intake.name.trim() || sample.name : commitCycleName(true)
+    const buildIntake = { ...intake, name }
     if (twoScreen && onBuildDraft) {
       const counts = initialCounts(buildIntake)
       onBuildDraft({ format: 'unrack-generated-cycle-v1', intake: buildIntake, counts, blockIds: initialBlockIds(buildIntake, counts), sheets: generate(buildIntake, counts) })
@@ -1536,7 +1540,7 @@ export default function CoachSheetEditorProof({ initialDraft, cycleId, initialCl
     {twoScreen && sheets && !readOnly && <div className="ccb-hint">{hint}</div>}
     {showIntake && (editSettings ? <section inert={intakeDisabled} className="cse-intake cse-cycle-settings" aria-label="Cycle details">
       <form onSubmit={event => { event.preventDefault(); saveSettings() }}>
-        <p>Cycle details (name, start date, unit). Saving never clears the sheet.</p>
+        <p>{templateMode ? 'Cycle details (name, unit).' : 'Cycle details (name, start date, unit). Saving never clears the sheet.'}</p>
         <div className="cse-fields">
           <label>Cycle name<input ref={cycleNameInput} value={intake.name}
             onChange={event => { const name = event.target.value; setIntake(staged => ({ ...staged, name })) }}
@@ -1549,8 +1553,8 @@ export default function CoachSheetEditorProof({ initialDraft, cycleId, initialCl
               event.preventDefault()
               saveSettings()
             }}/></label>
-          <div className="cse-field"><span>Start date</span><StartDatePicker value={intake.start} disabled={structureLocked}
-            onChange={start => setIntake(staged => ({ ...staged, start }))}/></div>
+          {!templateMode && <div className="cse-field"><span>Start date</span><StartDatePicker value={intake.start} disabled={structureLocked}
+            onChange={start => setIntake(staged => ({ ...staged, start }))}/></div>}
           <label>Unit<select value={intake.unit} disabled={structureLocked}
             onChange={event => { const unit = event.target.value as Intake['unit']; setIntake(staged => ({ ...staged, unit })) }}><option value="lb">lb</option><option value="kg">kg</option></select></label>
           <button className="cse-primary" disabled={intakeDisabled} type="submit">Save</button>
@@ -1561,7 +1565,7 @@ export default function CoachSheetEditorProof({ initialDraft, cycleId, initialCl
       {!(twoScreen && onBuildDraft) && (workspace && sheets ? <div><p className="cse-kicker">CYCLE DETAILS</p><h1>Change the cycle shape</h1><p>Rebuilding replaces this sheet with a blank one in the new shape. Save first if you want to keep this version.</p></div>
       : <div><p className="cse-kicker">NEW TRAINING CYCLE</p><h1>Build in a spreadsheet</h1><p>{localPersistence ? 'Choose the cycle shape, then program directly in the cells. This local proof does not publish to athletes.' : 'Choose the cycle shape, program directly in the cells, and review every prescription before publishing.'}</p></div>)}
       <div className="cse-fields">
-        <label>Client{clientOptions ? <select value={intake.client} onChange={e => setIntake({ ...intake, client: e.target.value })}><option value="">Select a client</option>{clientOptions.map(client => <option key={client.id} value={client.id}>{client.name}</option>)}</select> : <input value={intake.client} placeholder="Select client in connected builder" onChange={e => setIntake({ ...intake, client: e.target.value })}/>}</label>
+        <label>{libraryTemplates ? 'Client (optional: leave empty for a Library template)' : 'Client'}{clientOptions ? <select value={intake.client} onChange={e => setIntake({ ...intake, client: e.target.value })}><option value="">Select a client</option>{clientOptions.map(client => <option key={client.id} value={client.id}>{client.name}</option>)}</select> : <input value={intake.client} placeholder="Select client in connected builder" onChange={e => setIntake({ ...intake, client: e.target.value })}/>}</label>
         <label>Cycle name<input ref={cycleNameInput} value={intake.name}
           onChange={e => { const name = e.target.value; setIntake(staged => ({ ...staged, name })) }}
           onBlur={liveCycleName ? () => { commitCycleName() } : undefined}
@@ -1575,7 +1579,7 @@ export default function CoachSheetEditorProof({ initialDraft, cycleId, initialCl
         <label>Default unit<select value={intake.unit} onChange={e => setIntake({ ...intake, unit: e.target.value as 'lb' | 'kg' })}><option value="lb">lb</option><option value="kg">kg</option></select></label>
       </div>
       <fieldset><legend>Training days</legend><div className="cse-days">{weekdays.map(day => <label key={day}><input type="checkbox" checked={intake.days.includes(day)} onChange={e => setIntake({ ...intake, days: e.target.checked ? weekdays.filter(value => value === day || intake.days.includes(value)) : intake.days.filter(value => value !== day) })}/>{day.slice(0, 3)}</label>)}</div></fieldset>
-      <button className="cse-primary" disabled={twoScreen && intakeDisabled || !intake.days.length || intake.days.length * intake.weeks > COACH_CYCLE_PUBLISH_LIMITS.authoredDays || Boolean(clientOptions && !intake.client)} onClick={start}>{workspace && sheets ? 'Rebuild sheet with these settings' : 'Create new template'}</button>
+      <button className="cse-primary" disabled={twoScreen && intakeDisabled || !intake.days.length || intake.days.length * intake.weeks > COACH_CYCLE_PUBLISH_LIMITS.authoredDays || Boolean(clientOptions && !intake.client && !libraryTemplates)} onClick={start}>{workspace && sheets ? 'Rebuild sheet with these settings' : 'Create new template'}</button>
       {intake.days.length * intake.weeks > COACH_CYCLE_PUBLISH_LIMITS.authoredDays && <p role="alert">Choose at most {COACH_CYCLE_PUBLISH_LIMITS.authoredDays} total workout days across the cycle. Reduce the weeks or selected weekdays.</p>}
       {sheets && !workspace && <p className="cse-caution">Intake changes above apply when you create another new template. That replaces this sheet; save your work first.</p>}
     </section>)}

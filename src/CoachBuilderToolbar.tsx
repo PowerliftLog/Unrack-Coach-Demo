@@ -8,7 +8,7 @@ export const BUILDER_LOAD_TOOLS_VISIBLE = false
 
 const savedTime = new Intl.DateTimeFormat('en-US', { hour: 'numeric', minute: '2-digit' })
 
-export function CoachBuilderToolbar({ sheet, state, savedAt, autosaving, saveFailed, onRetrySave, published, busy, saveBlocked, onLibrary, onCopy }: {
+export function CoachBuilderToolbar({ sheet, state, savedAt, autosaving, saveFailed, onRetrySave, published, busy, saveBlocked, templateMode = false, onLibrary, onCopy }: {
   sheet: RefObject<CoachSheetActions | null>
   state: CoachSheetToolbarState | null
   savedAt?: string
@@ -17,7 +17,8 @@ export function CoachBuilderToolbar({ sheet, state, savedAt, autosaving, saveFai
   onRetrySave(): void
   published?: boolean
   busy: boolean
-  saveBlocked: boolean
+  saveBlocked?: boolean
+  templateMode?: boolean
   onLibrary?: () => void
   onCopy?: () => void
 }) {
@@ -36,7 +37,7 @@ export function CoachBuilderToolbar({ sheet, state, savedAt, autosaving, saveFai
       <span>{state ? `${state.zoom}%` : '—'}</span>
       <button type="button" aria-label="Zoom in" disabled={!state || state.zoom >= 150} onClick={() => sheet.current?.zoom(1)}>+</button>
     </div>
-    {BUILDER_LOAD_TOOLS_VISIBLE && <div className="ccb-tool-group">
+    {BUILDER_LOAD_TOOLS_VISIBLE && !templateMode && <div className="ccb-tool-group">
       <button type="button" aria-pressed={Boolean(state?.pastWeightsOpen && state.selectedExercise)} disabled={!state?.selectedExercise}
         title={state?.selectedExercise || 'Select an exercise'} onClick={() => sheet.current?.openPastWeights()}>Previous weights</button>
       <button type="button" disabled={copyMode || working || !state?.hasPercentCells} onClick={() => sheet.current?.openConvert()}>{percentConversionLabel(state?.unit ?? 'lb')}</button>
@@ -45,8 +46,8 @@ export function CoachBuilderToolbar({ sheet, state, savedAt, autosaving, saveFai
       {onCopy ? <button type="button" className="ccb-primary" disabled={working} onClick={onCopy}>Use as start for next cycle</button> : <>
         <span className="ccb-save-status" role="status">{autosaving ? 'Saving…' : saveFailed ? "Couldn't save · " : savedAt ? `Saved ${savedTime.format(new Date(savedAt))}` : ''}</span>
         {saveFailed && !autosaving && <button type="button" disabled={working} onClick={onRetrySave}>Retry</button>}
-        <button type="button" className="ccb-primary" disabled={!state?.canPublish || working || saveBlocked || published}
-          onClick={() => void sheet.current?.publish()}>{published ? 'Published ✓' : 'Publish'}</button>
+        {!templateMode && <button type="button" className="ccb-primary" disabled={!state?.canPublish || working || saveBlocked || published}
+          onClick={() => void sheet.current?.publish()}>{published ? 'Published ✓' : 'Publish'}</button>}
       </>}
     </div>
   </div>

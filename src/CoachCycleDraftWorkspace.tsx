@@ -1,3 +1,4 @@
+import { CoachLibraryTemplateError, type CoachLibraryTemplateApi, type CoachLibraryTemplateRecord, type CoachLibraryTemplateSaveInput } from './lib/coach-library-template-api'
 import CoachExcelNextCyclePreview, { type NextCycleActions, type NextCycleSent } from './CoachExcelNextCyclePreview'
 import { readNextCycleRecovery, nextCycleRecoveryKey } from './coach-excel-next-cycle-recovery'
 import { coachExcelBetaPublicationRecoveryKey, readCoachExcelBetaPublicationRecovery, COACH_EXCEL_BETA_RECOVERY_CHANGED } from './coach-excel-publication-recovery'
@@ -15,7 +16,7 @@ import { readBrowserCoachCyclePendingV2Scope } from './lib/coach-cycle-pending-v
 import type { createCoachCyclePreviewV2Api } from './lib/coach-cycle-preview-v2-api'
 import { CoachCycleDraftError, isCoachCycleDraftSource, type createCoachCycleDraftApi, type CoachCycleDraftRecord, type CoachCycleDraftSaveInput, type CoachCycleDraftSummary } from './lib/coach-cycle-draft-api'
 import { copyCoachCycleTemplate, extractCoachCycleTemplate } from './lib/coach-cycle-template'
-import { CoachCycleLibrary, nextMondayIso, type ErasedAthleteDraftApi } from './CoachCycleLibrary'
+import { CoachCycleLibraryDrawer, nextMondayIso, type ErasedAthleteDraftApi } from './CoachCycleLibrary'
 import { CoachCycleTemplateError, type createCoachCycleTemplateApi, type CoachCycleTemplateCreateInput, type CoachCycleTemplateDeleteInput, type CoachCycleTemplateSummary } from './lib/coach-cycle-template-api'
 import { CoachCyclePublishError, type createCoachCyclePublishApi, type CoachCyclePublishPreview, type CoachCyclePublishSource } from './lib/coach-cycle-publish-api'
 import ExercisePastPerformance, { type AthleteHistoryState } from './ExercisePastPerformance'
@@ -63,6 +64,8 @@ export type CoachCycleDraftWorkspaceProps = {
   /** Open the saved sheet behind the client's active program (matched by cycle name and start date) instead. */
   openProgram?: { name: string; startOn?: string | null } | null
   /** Clients whose saved cycles appear in the Library (copy any cycle to this athlete). */
+  libraryTemplateApi?: CoachLibraryTemplateApi | null
+  onEditLibraryTemplate?(record: CoachLibraryTemplateRecord): void
   libraryClients?: { id: string; name: string }[]
   /** The connected Coach API is already supplied here for the cycle library. */
   erasedAthleteDraftApi?: ErasedAthleteDraftApi
@@ -157,6 +160,7 @@ async function saveVerifiedDraft(api: CoachCycleDraftWorkspaceProps['api'], requ
 }
 const editorSource = (record: CoachCycleDraftRecord): CoachSheetDraft => ({ ...record.source, sheets: record.source.sheets as Sheet[] })
 
+const BUILDER_AUTOSAVE_DELAY = 1500
 const ACTIVE_SHEET_SEARCH_LIMIT = 30
 // Per-week exercise names (build plan item 4); the server compile accepts `switches` since Nov 17.
 const EXERCISE_BY_WEEK = true
@@ -169,11 +173,15 @@ export function matchActiveSheet(drafts: { id: string; intake: { name: string; s
   return named[0] ? { id: named[0].id, exact: false } : null
 }
 
-export function CoachBuilderStart({ api, gym, clients, onStarted, navigationRef }: {
+export function CoachBuilderStart({ api, gym, clients, onStarted, navigationRef, libraryTemplateApi, onCreateTemplate, onEditTemplate, erasedApi }: {
   api: CoachCycleDraftWorkspaceProps['api']
   gym: string
   clients: { id: string; name: string }[]
   onStarted(record: CoachCycleDraftRecord): void
+  libraryTemplateApi?: CoachLibraryTemplateApi | null
+  onCreateTemplate?(draft: CoachSheetDraft): void
+  onEditTemplate?(record: CoachLibraryTemplateRecord): void
+  erasedApi?: ErasedAthleteDraftApi
   navigationRef: Ref<CoachBuilderNavigation>
 }) {
   const pending = useRef<CoachCycleDraftSaveInput | null>(null)
@@ -181,6 +189,7 @@ export function CoachBuilderStart({ api, gym, clients, onStarted, navigationRef 
   const alive = useRef(true)
   const [saving, setSaving] = useState(false)
   const [message, setMessage] = useState('')
+  const [library, setLibrary] = useState(false)
   useEffect(() => { alive.current = true; return () => { alive.current = false } }, [])
   const { ask, modal } = useBuilderDialog()
   useBuilderBeforeUnload(() => Boolean(pending.current))
@@ -217,17 +226,25 @@ export function CoachBuilderStart({ api, gym, clients, onStarted, navigationRef 
   }
 
   return <section className="ccb-start" aria-label="Build Workouts start">
-    <h1>New draft</h1>
-    <CoachSheetEditorProof layout="two-screen" localPersistence={false} clientOptions={clients} intakeDisabled={Boolean(pending.current)}
+    <header className="ccd-drawer-head"><h1>New draft</h1>
+      {libraryTemplateApi && <button type="button" disabled={Boolean(pending.current)} onClick={() => setLibrary(true)}>Library</button>}
+    </header>
+    <CoachSheetEditorProof layout="two-screen" localPersistence={false} clientOptions={clients} libraryTemplates={Boolean(libraryTemplateApi)} intakeDisabled={Boolean(pending.current)}
       onBuildDraft={draft => {
         const source: unknown = JSON.parse(snapshot(draft))
         if (pending.current) return
+        if (libraryTemplateApi && draft.intake.client === '' && isCoachCycleDraftSource(source)) {
+          onCreateTemplate?.({ ...source, sheets: source.sheets as Sheet[] })
+          return
+        }
         if (!isCoachCycleDraftSource(source) || !clients.some(client => client.id === source.intake.client)) {
           setMessage('Choose a client and check the cycle setup before creating the draft.')
           return
         }
         void submit({ gym, athlete: source.intake.client, draft: crypto.randomUUID(), request_id: crypto.randomUUID(), expected_revision: 0, source })
       }} />
+    {library && <CoachCycleLibraryDrawer api={api} erasedApi={erasedApi} gym={gym} clients={clients}
+      libraryTemplateApi={libraryTemplateApi} onEditTemplate={onEditTemplate} onClose={() => setLibrary(false)} />}
     {modal}
     {saving && <p role="status">Creating draft…</p>}
     {message && <p role="alert">{message}</p>}
@@ -235,11 +252,142 @@ export function CoachBuilderStart({ api, gym, clients, onStarted, navigationRef 
   </section>
 }
 
+export type OpenLibraryTemplate = {
+  id: string; initial: CoachSheetDraft; revision: number; savedAt?: string
+}
+
+export function CoachLibraryTemplateWorkspace({ api, draftApi, template, gym, clients, erasedApi, navigationRef, onEdit, onDeleted }: {
+  api: CoachLibraryTemplateApi
+  draftApi: CoachCycleDraftWorkspaceProps['api']
+  template: OpenLibraryTemplate
+  gym: string
+  clients: { id: string; name: string }[]
+  erasedApi?: ErasedAthleteDraftApi
+  navigationRef: Ref<CoachBuilderNavigation>
+  onEdit(record: CoachLibraryTemplateRecord): void
+  onDeleted(): void
+}) {
+  const [name, setName] = useState(template.initial.intake.name)
+  const [savedAt, setSavedAt] = useState(template.savedAt)
+  const [saving, setSaving] = useState(false)
+  const [failure, setFailure] = useState<string | null>(null)
+  const [editVersion, setEditVersion] = useState(0)
+  const [toolbarState, setToolbarState] = useState<CoachSheetToolbarState | null>(null)
+  const [library, setLibrary] = useState(false)
+  const sheet = useRef<CoachSheetActions>(null)
+  const alive = useRef(false)
+  const latest = useRef(snapshot(template.initial))
+  const saved = useRef({ snapshot: template.revision ? latest.current : '', revision: template.revision })
+  const pending = useRef<CoachLibraryTemplateSaveInput | null>(null)
+  const inFlight = useRef<Promise<boolean> | null>(null)
+  const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
+  const { ask, modal } = useBuilderDialog()
+  const dirty = () => latest.current !== saved.current.snapshot || Boolean(pending.current)
+  useBuilderBeforeUnload(dirty)
+
+  useEffect(() => {
+    alive.current = true
+    return () => { alive.current = false }
+  }, [])
+
+  function flushAutosave(drain = true): Promise<boolean> {
+    clearTimeout(timer.current)
+    if (inFlight.current) return drain ? inFlight.current.then(ok => ok && flushAutosave()) : inFlight.current
+    if (!dirty()) return Promise.resolve(true)
+    const save = async () => {
+      setSaving(true)
+      try {
+        do {
+          let request = pending.current
+          if (!request) {
+            const source: unknown = JSON.parse(latest.current)
+            if (!isCoachCycleDraftSource(source)) throw new CoachLibraryTemplateError('invalid')
+            request = { gym, template: template.id, source, name: source.intake.name,
+              expected_revision: saved.current.revision, request_id: crypto.randomUUID() }
+            pending.current = request
+          }
+          const receipt = await api.save(request)
+          if (!alive.current) return false
+          const current = await api.read({ gym, template: template.id })
+          if (!alive.current) return false
+          const requestedSource = snapshot(request.source)
+          if (current.revision !== receipt.revision || current.source_hash !== receipt.source_hash || snapshot(current.source) !== requestedSource) {
+            throw new CoachLibraryTemplateError('revision_conflict')
+          }
+          saved.current = { revision: current.revision, snapshot: requestedSource }
+          pending.current = null
+          setSavedAt(current.updated_at)
+        } while (drain && dirty())
+        setFailure(null)
+        return true
+      } catch (error) {
+        if (!alive.current) return false
+        if (error instanceof CoachLibraryTemplateError && !['network', 'unavailable', 'retryable', 'session_expired'].includes(error.code)) pending.current = null
+        setFailure(error instanceof CoachLibraryTemplateError ? error.message : 'Try again in a moment.')
+        return false
+      } finally {
+        if (alive.current) setSaving(false)
+      }
+    }
+    inFlight.current = save().finally(() => { inFlight.current = null })
+    return inFlight.current
+  }
+
+  useEffect(() => {
+    if (saving || failure || library || !dirty()) return
+    timer.current = setTimeout(() => { void flushAutosave(false) }, BUILDER_AUTOSAVE_DELAY)
+    return () => clearTimeout(timer.current)
+  }, [saving, failure, library, editVersion]) // eslint-disable-line react-hooks/exhaustive-deps
+
+  useImperativeHandle(navigationRef, () => ({
+    canLeave: () => !dirty(),
+    requestLeave: async () => {
+      if (!failure && await flushAutosave()) return true
+      return alive.current && await ask({
+        title: 'Leave with unsaved template changes?',
+        body: 'You can stay and retry the save.',
+        proceed: 'Leave template',
+      }) === 'continue'
+    },
+  }))
+
+  function draftChanged(draft: CoachSheetDraft) {
+    const next = snapshot(draft)
+    if (latest.current === next) return
+    latest.current = next
+    setName(draft.intake.name)
+    setEditVersion(version => version + 1)
+  }
+
+  async function openLibrary() {
+    if (inFlight.current || !failure) await flushAutosave()
+    if (alive.current) setLibrary(true)
+  }
+
+  return <section className="ccd-workspace ccd-two-screen" aria-label="Library template editor">
+    <header className="ccb-header"><div><p className="ccd-crumb">Library template</p><h1>{name}</h1></div></header>
+    <CoachBuilderToolbar sheet={sheet} state={toolbarState} templateMode busy={false}
+      savedAt={savedAt} autosaving={saving || !failure && dirty()} saveFailed={Boolean(failure)}
+      onRetrySave={() => void flushAutosave()} onLibrary={() => void openLibrary()} />
+    {failure && <p role="alert" className="ccd-toolbar-notice">{failure}</p>}
+    <CoachSheetEditorProof initialDraft={template.initial} cycleId={template.id} layout="two-screen" templateMode
+      localPersistence={false} serverClean={!dirty()} toolbarRef={sheet} onToolbarState={setToolbarState}
+      onDraftChange={draftChanged} onSaveDraft={async draft => { draftChanged(draft); if (!await flushAutosave()) throw new Error('Template save failed') }}
+      onFlushAutosave={flushAutosave} exerciseByWeek={EXERCISE_BY_WEEK} />
+    {modal}
+    {library && <CoachCycleLibraryDrawer api={draftApi} erasedApi={erasedApi} gym={gym} clients={clients} libraryTemplateApi={api}
+      onEditTemplate={record => {
+        if (record.template_id === template.id && !failure) setLibrary(false)
+        else onEdit(record)
+      }} onTemplateDeleted={id => { if (id === template.id) onDeleted() }} onClose={() => setLibrary(false)} />}
+  </section>
+}
+
 /** A scope change destroys all mounted editor state, including unresolved requests. */
 export default function CoachCycleDraftWorkspace(props: CoachCycleDraftWorkspaceProps) {
   return <DraftWorkspace key={`${props.ownerSubject}:${props.gym}:${props.athlete}`} {...props} />
 }
-function DraftWorkspace({ excelBetaReview, workoutResetApi, api, excelPublishApi, excelPreviewApi, templateApi, publishPreviewApi, commitV2Api, openPending, previewV2Api, previewV2AdmissionVersion, ownerSubject, gym, athlete, athleteName, currentProgram, athleteHistory, getProgrammingMaxesV1, saveProgrammingMaxV1, getAthleteTrackingV1, draftNames = false, autoOpen = false, openProgram = null, libraryClients, erasedAthleteDraftApi, layout, today, initialDraftId, navigationRef, onBack }: CoachCycleDraftWorkspaceProps) {
+function DraftWorkspace({ excelBetaReview, workoutResetApi, api, excelPublishApi, excelPreviewApi, templateApi, publishPreviewApi, commitV2Api, openPending, previewV2Api, previewV2AdmissionVersion, ownerSubject, gym, athlete, athleteName, currentProgram, athleteHistory, getProgrammingMaxesV1, saveProgrammingMaxV1, getAthleteTrackingV1, draftNames = false, autoOpen = false, openProgram = null, libraryClients, erasedAthleteDraftApi, layout, today, initialDraftId, navigationRef, onBack, libraryTemplateApi, onEditLibraryTemplate }: CoachCycleDraftWorkspaceProps) {
   const twoScreen = layout === 'two-screen'
   const sheet = useRef<CoachSheetActions>(null)
   const [toolbarState, setToolbarState] = useState<CoachSheetToolbarState | null>(null)
@@ -1066,7 +1214,7 @@ function DraftWorkspace({ excelBetaReview, workoutResetApi, api, excelPublishApi
   }, [opened?.id])
   useEffect(() => {
     if (!twoScreen || busy || runningBusy || publishBusy || blocked || fatal || saveFailed || sourceClean || !hasEdits()) return
-    autosaveTimer.current = setTimeout(() => { void flushAutosave(false) }, 1500)
+    autosaveTimer.current = setTimeout(() => { void flushAutosave(false) }, BUILDER_AUTOSAVE_DELAY)
     return () => clearTimeout(autosaveTimer.current)
   }, [twoScreen, busy, runningBusy, publishBusy, blocked, fatal, saveFailed, sourceClean, editVersion, opened?.id]) // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -1180,13 +1328,14 @@ function DraftWorkspace({ excelBetaReview, workoutResetApi, api, excelPublishApi
     setResetRefreshFailed(!refreshed)
   }
 
-  async function copyFromLibrary(record: CoachCycleDraftRecord, clientName: string, fromLibrary = false) {
+  async function copyFromLibrary(record: Pick<CoachCycleDraftRecord, 'source'>, clientName: string, fromLibrary = false, templateName?: string) {
     if (busyRef.current || pending.current || blocked) return
     const permission = leaveEdits()
     if ((permission !== true && !await permission) || !alive.current || busyRef.current) return
     try {
       const start = nextMondayIso()
-      const copy = copyCoachCycleTemplate(extractCoachCycleTemplate(record.source), { athleteId: athlete, clientName: athleteName, start, unit: record.source.intake.unit })
+      const original = extractCoachCycleTemplate(record.source)
+      const copy = copyCoachCycleTemplate(original, { athleteId: athlete, clientName: athleteName, start, unit: original.unit, name: templateName })
       const nameAfterUse = twoScreen && fromLibrary
       if (nameAfterUse) nameCopy.current = copy.draftId
       open({ id: copy.draftId, revision: 0, initial: { ...copy.source, sheets: copy.source.sheets as Sheet[] }, mount: (openRef.current?.mount ?? 0) + 1 })
@@ -1194,7 +1343,7 @@ function DraftWorkspace({ excelBetaReview, workoutResetApi, api, excelPublishApi
       const date = shortDay(start)
       setMessage(nameAfterUse ? `Copied. Starts ${date}. Name it, check the weights, then publish.`
         : `Copied “${record.source.intake.name}” from ${clientName} into a new draft for ${athleteName}, starting ${date}. Check the weights for ${athleteName}, then save or publish.`)
-    } catch { setMessage('That cycle could not be copied. Open it on its own client and check its sheet.') }
+    } catch { setMessage(templateName ? 'That template could not be copied. Check its sheet in the Library.' : 'That cycle could not be copied. Open it on its own client and check its sheet.') }
   }
   let legacyRecovery = false
   if (excelBetaReview?.nextCycleApi) {
@@ -1316,8 +1465,10 @@ function DraftWorkspace({ excelBetaReview, workoutResetApi, api, excelPublishApi
     {!twoScreen && excelBetaReview && <><div className={drawer || betaPublicationPending || Boolean(betaRecoveryError) ? 'ccd-scrim open' : 'ccd-scrim'} onClick={() => { if (!betaPublicationPending) setDrawer(false) }} />
       <aside className={drawer || betaPublicationPending || Boolean(betaRecoveryError) ? 'ccd-publish ccd-drawer open' : 'ccd-publish ccd-drawer'} aria-label="Publish details" inert={!(drawer || betaPublicationPending || Boolean(betaRecoveryError))}>
         <div className="ccd-drawer-head"><h2>Publish details</h2><button onClick={() => setDrawer(false)}>Back to sheet</button></div>{betaReview ?? <p>Publishing is unavailable for this cycle.</p>}</aside></>}
-    {library && libraryClients && <><div className="ccd-scrim open" onClick={() => setLibrary(false)} />
-      <aside className="ccd-drawer open ccd-library-drawer" aria-label="Library"><CoachCycleLibrary api={api} erasedApi={erasedAthleteDraftApi} gym={gym} clients={libraryClients} targetName={athleteName} onUse={(record, clientName) => copyFromLibrary(record, clientName, true)} onClose={() => setLibrary(false)} /></aside></>}
+    {library && libraryClients && <CoachCycleLibraryDrawer api={api} erasedApi={erasedAthleteDraftApi} gym={gym} clients={libraryClients}
+      targetName={athleteName} onUse={(record, clientName) => copyFromLibrary(record, clientName, true)}
+      libraryTemplateApi={libraryTemplateApi} onEditTemplate={onEditLibraryTemplate}
+      onUseTemplate={record => { void copyFromLibrary(record, 'Library', true, record.name) }} onClose={() => setLibrary(false)} />}
     {opened && <div className="ccd-danger-zone"><button className="ccd-quiet ccd-danger" disabled={busy || opened.revision < 1 || hasPending || blocked || Boolean(publicationRecovery) || Boolean(publicationRecoveryError) || betaPublicationPending || Boolean(betaRecoveryError)} onClick={() => void remove()}>{twoScreen ? 'Delete this draft' : 'Delete private draft'}</button>{!twoScreen && <span>{opened.revision ? `Saved revision ${opened.revision}` : 'Not saved yet'}</span>}</div>}
     {templateApi && !readOnly && <details className="ccd-library ccd-templates"><summary>Reusable cycle templates</summary><section aria-label="Reusable cycle templates">
       <h2>Reusable cycle templates</h2><p>Your private templates are available across clients in this gym. Check reusable instructions for client-specific information.</p>

@@ -53,3 +53,7 @@
 .ccb-confirm { position: fixed; inset: 0; margin: auto; width: min(480px, calc(100vw - 32px)); max-height: calc(100dvh - 32px); box-sizing: border-box; border: 0; overflow: auto; }
 .ccb-confirm::backdrop { background: #000000a8; }
 .ccb-confirm .dialog-actions { flex-wrap: wrap; }
+
+.ccd-library-templates { display: grid; gap: 8px; }
+.ccd-library-templates > p { margin: 0; font-size: 13px; }
+.ccd-library-list li > .ccd-library-actions { display: flex; flex-wrap: wrap; gap: 6px; justify-content: flex-end; }
