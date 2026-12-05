@@ -92,10 +92,12 @@
 .ccb-tool-end { margin-left: auto; }
 .ccb-toolbar button[aria-expanded="true"], .ccb-toolbar button[aria-pressed="true"] { border-color: var(--accent); }
 .ccb-toolbar .ccb-primary { background: var(--accent); border-color: var(--accent); color: var(--surface); font-weight: 600; }
-.ccb-toolbar .ccb-status { display: grid; gap: 2px; text-align: right; font: 12px 'IBM Plex Mono', monospace; }
-.ccb-status small { color: var(--text-muted); font-size: 11px; }
-.ccb-toolbar .ccb-status-sent, .ccb-toolbar .ccb-status-live { color: var(--green); background: var(--green-soft); }
-.ccb-toolbar .ccb-status-unsaved { color: #6d4e10; background: #fff0b8; }
+.ccb-save-status { color: var(--text-muted); font-size: 12px; white-space: nowrap; }
+.ccb-queued-card { display: grid; gap: 4px; align-self: flex-start; }
+.ccb-queued-action { justify-self: start; font-size: 12px; }
+.ccb-publication-notices:empty { display: none; }
+.ccb-publication-notices .ccd-toolbar-notice { margin-block: 6px; }
+
 .ccb-hint { display: block; padding: 8px 0; }
 .ccb-start > h1 { margin: 0 0 12px; }
 .ccb-readonly { margin: 8px 0; color: var(--text-muted); }

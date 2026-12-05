@@ -6,6 +6,8 @@ export type NextCycleRecovery = {
   queueId: string | null; name: string; predecessorName: string | null; predecessorId: string | null
   /** Absent in older records. A retry starts a conservative waiting period for those records. */
   firstSentAt?: number
+  /** The reviewed start date, when the request was sent from the two-screen builder. */
+  startOn?: string
 }
 type Scope = { gym: string; athlete: string }
 export function nextCycleRecoveryKey(owner: string | undefined, scope: Scope) {
@@ -26,7 +28,7 @@ export function readNextCycleRecovery(owner: string | undefined, scope: Scope): 
   // Titles are display-only. Their absence or corruption must never affect request custody.
   // Keep accepted tabs/newlines; unusable display data gets generic copy without rewriting storage.
   const title = (value: unknown) => typeof value === 'string' && value.trim().length > 0 && !/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f]/.test(value) ? value : null
-  return { ...v, name: title(v.name) ?? 'Program details unavailable', predecessorName: title(v.predecessorName),
+  return { ...v, ...(v.startOn !== undefined && { startOn: typeof v.startOn === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(v.startOn) ? v.startOn : undefined }), name: title(v.name) ?? 'Program details unavailable', predecessorName: title(v.predecessorName),
     firstSentAt: Number.isSafeInteger(v.firstSentAt) && v.firstSentAt! > 0 ? v.firstSentAt : undefined }
 }
 export function storeNextCycleRecovery(owner: string | undefined, scope: Scope, value: NextCycleRecovery | null, request: string) {

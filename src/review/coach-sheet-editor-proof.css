@@ -209,3 +209,6 @@
   background: var(--surface);
 }
 .cse-day-popover button { text-align: left; }
+
+.cse-publish-issues{display:flex;align-items:center;gap:12px}
+.cse-issue-navigation{display:flex;gap:6px}

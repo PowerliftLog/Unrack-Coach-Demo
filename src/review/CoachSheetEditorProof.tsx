@@ -162,7 +162,7 @@ export function blockAt(intake: Intake, counts: Record<string, number>, row: num
 }
 
 export type SheetFlag = { row: number; column: number; kind: 'bad' | 'missing' | 'unclear' | 'yellow'; label: string; message: string; suggestion?: string; percent?: 'ready' | 'missing'; explanation?: string; suggestedMax?: PercentMax }
-export type SheetFlags = { flags: SheetFlag[]; emptySlots: number; other: string[]; percentCells: PercentCell[]; hasPrescriptions: boolean }
+export type SheetFlags = { flags: SheetFlag[]; emptySlots: number; emptyPositions?: CellPosition[]; other: string[]; percentCells: PercentCell[]; hasPrescriptions: boolean }
 function hasProblems(check: SheetFlags) {
   return check.flags.length + check.emptySlots + check.other.length > 0
 }
@@ -193,7 +193,7 @@ export function sheetFlags(intake: Intake, counts: Record<string, number>, block
   // The exercise a week runs: the nearest name at or above it in the block, so a lift swapped
   // mid-cycle (W1–2 Bench Press, W3–4 Close-Grip Bench) labels its own weeks (Joe, Nov 18).
   const nameFor = (first: number, row: number, column: number) => { for (let at = row; at >= first; at--) if (text(at, column)) return text(at, column); return '' }
-  const flags: SheetFlag[] = [], other: string[] = [], empty = new Set<string>(), seen = new Set<string>()
+  const flags: SheetFlag[] = [], other: string[] = [], empty = new Map<string, CellPosition>(), seen = new Set<string>()
   const percentages = new Map<string, { cell: PercentCell; flag: SheetFlag }>()
   if (percent) for (const day of result.days) for (const exercise of day.exercises) {
     let name = exercise.name.trim()
@@ -255,7 +255,7 @@ export function sheetFlags(intake: Intake, counts: Record<string, number>, block
     const base = intake.days.indexOf(block.day) * 5, first = 2 + block.block * (intake.weeks + 1)
     const name = text(first, base + 1)
     const content = Boolean(name) || Array.from({ length: intake.weeks }, (_, week) => text(first + week, base + 2) || text(first + week, base + 3)).some(Boolean)
-    if (!text(at.row, at.column) && !content) { empty.add(`${block.day}:${block.block}`); continue }
+    if (!text(at.row, at.column) && !content) { empty.set(`${block.day}:${block.block}`, { row: first, column: base + 1 }); continue }
     const value = text(at.row, at.column)
     flags.push({ row: at.row, column: at.column, kind: value ? 'bad' : 'missing', label: flagLabel(intake, block, at.row, at.column, nameFor(first, at.row, base + 1)), message: value ? issue.message : `Empty. ${issue.message}` })
   }
@@ -276,7 +276,7 @@ export function sheetFlags(intake: Intake, counts: Record<string, number>, block
   }
   for (const { flag } of percentages.values()) flags.push(flag)
   flags.sort((a, b) => a.column - b.column || a.row - b.row)
-  return { flags, emptySlots: empty.size, other, percentCells, hasPrescriptions }
+  return { flags, emptySlots: empty.size, ...(cellActions && { emptyPositions: [...empty.values()] }), other, percentCells, hasPrescriptions }
 }
 function flagLabel(intake: Intake, block: BlockSelection, row: number, column: number, name: string) {
   const first = 2 + block.block * (intake.weeks + 1)
@@ -336,6 +336,7 @@ export type CoachSheetEditorProps = {
   cycleId?: string
   initialClientId?: string
   onDraftChange?: (draft: CoachSheetDraft) => void
+  onFlushAutosave?: () => Promise<boolean>
   onSaveDraft?: (draft: CoachSheetDraft) => void | Promise<void>
   clientOptions?: { id: string; name: string }[]
   localPersistence?: boolean
@@ -400,7 +401,7 @@ type StructureSnapshot = {
 }
 type StructureRemoval = { week: number } | { day: string }
 
-export default function CoachSheetEditorProof({ initialDraft, cycleId, initialClientId, onDraftChange, onSaveDraft, clientOptions, localPersistence = true, serverClean, onPublishReady, exerciseReference, percentMaxes, onConvertPercent, onSaveMax, layout = 'classic', publishBusy = false, completedWorkouts, exerciseByWeek = false, toolbarRef, onToolbarState, readOnly: locked = false, shapeLocked, onBuildDraft, intakeDisabled = false }: CoachSheetEditorProps = {}) {
+export default function CoachSheetEditorProof({ initialDraft, cycleId, initialClientId, onDraftChange, onSaveDraft, onFlushAutosave, clientOptions, localPersistence = true, serverClean, onPublishReady, exerciseReference, percentMaxes, onConvertPercent, onSaveMax, layout = 'classic', publishBusy = false, completedWorkouts, exerciseByWeek = false, toolbarRef, onToolbarState, readOnly: locked = false, shapeLocked, onBuildDraft, intakeDisabled = false }: CoachSheetEditorProps = {}) {
   const { confirm, confirmDialog } = useConfirm()
   const twoScreen = layout === 'two-screen'
   const workspace = layout !== 'classic'
@@ -623,6 +624,7 @@ export default function CoachSheetEditorProof({ initialDraft, cycleId, initialCl
   const sheetBlurred = useRef(false)
   const [revealedCells, setRevealedCells] = useState(() => new Set<string>())
   const [revealAll, setRevealAll] = useState(false)
+  const [issueCursor, setIssueCursor] = useState<CellPosition | null>(null)
   const showAllFlags = !twoScreen || revealAll
   const visibleFlags = useMemo(() => showAllFlags ? check.flags
     : check.flags.filter(flag => revealedCells.has(`${flag.row}:${flag.column}`)), [check.flags, showAllFlags, revealedCells])
@@ -638,7 +640,8 @@ export default function CoachSheetEditorProof({ initialDraft, cycleId, initialCl
     if (!twoScreen) return
     pendingFlagCells.current.clear()
     setRevealedCells(new Set())
-    setRevealAll(false)
+    setIssueCursor(null)
+    if (!onFlushAutosave) setRevealAll(false)
   }
 
   function leaveGrid(event: FocusEvent<HTMLDivElement>) {
@@ -789,7 +792,7 @@ export default function CoachSheetEditorProof({ initialDraft, cycleId, initialCl
               revealEditedCells()
               setMaxSetupCell(null)
             }
-            if (!sameCell) setActiveCell(position)
+            if (!sameCell) { setActiveCell(position); setIssueCursor(null) }
             if (next) {
               setSelection(next)
               // A canvas redraw reports the same selection again. Keep a card opened by
@@ -1165,6 +1168,8 @@ export default function CoachSheetEditorProof({ initialDraft, cycleId, initialCl
     if (!workspace || !sheets || readOnly) return
     setCheck(readCheck())
   }, [workspace, sheets, sourceRevision, readCheck, readOnly])
+  const latestCheck = useRef(readCheck)
+  latestCheck.current = readCheck
   function paintFlags(flags: SheetFlag[]) {
     const engine = workbook.current
     if (!engine) return
@@ -1211,7 +1216,25 @@ export default function CoachSheetEditorProof({ initialDraft, cycleId, initialCl
   const percentHeader = twoScreen
     ? [readyCount > 0 && `${readyCount} ready to convert`, missingMaxCount > 0 && `${missingMaxCount} ${missingMaxCount === 1 ? 'needs' : 'need'} a max`, otherCount > 0 && `${otherCount} other`].filter(Boolean).join(' · ')
     : `${readyCount} ready to convert · ${missingMaxCount} need a max${otherCount ? ` · ${otherCount} other` : ''}`
-  const publishBlocked = workspace && blocksPublish(check)
+  const publishIssues = (value: SheetFlags) => value.flags.filter(flag => flag.percent !== 'ready')
+  const issueCount = publishIssues(check).length + check.emptySlots + check.other.length
+  const publishBlocked = workspace && (twoScreen ? issueCount > 0 : blocksPublish(check))
+  const issuePositions = [...publishIssues(check), ...(check.emptyPositions ?? [])]
+  const issueDetails = [...check.other, check.emptySlots ? 'Fill in or remove empty exercise slots.' : ''].filter(Boolean).join(' ')
+  useEffect(() => {
+    if (revealAll && !issueCount && !readyCount) setRevealAll(false)
+  }, [revealAll, issueCount, readyCount])
+  function showIssue(position: CellPosition) {
+    setIssueCursor(position)
+    goToCell(position.row, position.column)
+  }
+  function moveIssue(direction: -1 | 1) {
+    const currentIssue = issueCursor ?? activeCell
+    const index = issuePositions.findIndex(({ row, column }) => row === currentIssue?.row && column === currentIssue.column)
+    const next = index < 0 ? direction < 0 ? issuePositions.length - 1 : 0
+      : (index + direction + issuePositions.length) % issuePositions.length
+    if (issuePositions[next]) showIssue(issuePositions[next])
+  }
   // Toolbar explanation: the flag on the selected cell, else the first flag in the selected exercise.
   const activeBlock = activeCell ? blockAt(activeIntake, counts, activeCell.row, activeCell.column) : null
   const focusFlag = activeCell ? visibleFlags.find(flag => flag.row === activeCell.row && flag.column === activeCell.column)
@@ -1245,8 +1268,6 @@ export default function CoachSheetEditorProof({ initialDraft, cycleId, initialCl
     requestAnimationFrame(() => target.current?.scrollIntoView?.({ behavior: 'smooth', block: 'start' }))
   }
 
-  // Publish = save if needed, Review cycle, then (when clean) the server preview and
-  // its explicit confirmation in the publish panel. Publication itself is unchanged.
   function openConvert(cells = readCheck().percentCells) {
     if (readOnly || !cells.length || !onConvertPercent) return
     const source = current.current
@@ -1258,7 +1279,7 @@ export default function CoachSheetEditorProof({ initialDraft, cycleId, initialCl
         if (!conversions.length) return
         if (current.current !== source) {
           setMessage(twoScreen
-            ? 'The worksheet changed. Try sending again to review the latest cells.'
+            ? 'The worksheet changed. Publish again to review the latest cells.'
             : `The worksheet changed. Open ${percentConversionLabel(activeIntake.unit)} again to review the latest cells.`)
           return
         }
@@ -1338,34 +1359,34 @@ export default function CoachSheetEditorProof({ initialDraft, cycleId, initialCl
 
   async function publish() {
     if (readOnly || !sheets || publishing || saving || (twoScreen && publishBusy) || !onPublishReady) return
-    const revealSendProblems = (latest: SheetFlags) => {
-      setCheck(latest)
-      setRevealAll(true)
-      const first = latest.flags[0]
-      if (first) goToCell(first.row, first.column)
-    }
-    if (workspace && (twoScreen || percentMaxes && onConvertPercent)) {
-      const latest = readCheck()
+    setPublishing(true)
+    try {
       if (twoScreen) {
-        if (hasProblems(latest)) revealSendProblems(latest)
-        // This check used to disable Send. Run it before saving or requesting a preview.
-        if (blocksPublish(latest)) return
-      }
-      if (percentMaxes && onConvertPercent) {
+        if (onFlushAutosave && !await onFlushAutosave()) return
+        const latest = latestCheck.current()
+        setCheck(latest)
+        if (hasProblems(latest)) {
+          setRevealAll(true)
+          const issues = publishIssues(latest)
+          if (issues.length || latest.emptySlots || latest.other.length) {
+            const first = issues[0] ?? latest.emptyPositions?.[0]
+            if (first) showIssue(first)
+            return
+          }
+          if (latest.percentCells.some(cell => 'loads' in cell)) openConvert(latest.percentCells)
+          return
+        }
+      } else if (workspace && percentMaxes && onConvertPercent) {
+        const latest = readCheck()
         if (latest.percentCells.some(cell => 'loads' in cell)) { openConvert(latest.percentCells); return }
         if (latest.percentCells.length > 0) { setCheck(latest); return }
       }
-    }
-    setPublishing(true)
-    try {
-      if ((localPersistence || serverClean === undefined ? dirty : !serverClean) && !await save()) { reveal(statusRef); return }
+      if (!onFlushAutosave && (localPersistence || serverClean === undefined ? dirty : !serverClean) && !await save()) { reveal(statusRef); return }
       if (workspace) {
-        const latest = readCheck()
-        setCheck(latest)
-        if (hasProblems(latest)) {
-          if (twoScreen) revealSendProblems(latest)
-          else setMessage('Fix the highlighted cells, then publish.')
-          return
+        if (!twoScreen) {
+          const latest = readCheck()
+          setCheck(latest)
+          if (hasProblems(latest)) { setMessage('Fix the highlighted cells, then publish.'); return }
         }
         setMessage('')
         onPublishReady()
@@ -1562,7 +1583,14 @@ export default function CoachSheetEditorProof({ initialDraft, cycleId, initialCl
       {!twoScreen && <div className="cse-workspace-head">{workspace
         ? <div className="cse-workspace-meta"><button className="cse-settings-toggle" aria-expanded={settingsOpen} onClick={() => setSettingsOpen(value => !value)}>Cycle details</button><span>{activeIntake.weeks} {activeIntake.weeks === 1 ? 'week' : 'weeks'} · {activeIntake.days.map(day => day.slice(0, 3)).join(', ')} · {activeIntake.unit}</span>{activeIntake.days.length > 1 && <span className="cse-day-jump" role="group" aria-label="Go to day">Go to {activeIntake.days.map((day, index) => <button key={day} onClick={() => jumpToDay(index)}>{day.slice(0, 3)}</button>)}</span>}{hint}</div>
         : <div><p className="cse-kicker">WORKSHEET</p><h2>{activeIntake.name}</h2><span>{activeIntake.weeks} weeks · {activeIntake.days.join(', ')} · {activeIntake.unit}</span></div>}<div className="cse-actions"><div className="cse-zoom" aria-label="Spreadsheet zoom"><button aria-label="Zoom out" disabled={zoom <= 0.5} onClick={() => changeZoom(-1)}>−</button><span>{Math.round(zoom * 100)}%</span><button aria-label="Zoom in" disabled={zoom >= 1.5} onClick={() => changeZoom(1)}>+</button></div><span className="cse-divider" aria-hidden="true" /><button onClick={() => void save()} disabled={saving || !localPersistence && !onSaveDraft}>{saving ? 'Saving…' : 'Save draft'}</button>{workspace && percentMaxes && onConvertPercent && <button disabled={saving || publishing || publishBusy || !check.percentCells.length} onClick={() => openConvert()}>{percentConversionLabel(activeIntake.unit)}</button>}{!(workspace && onPublishReady) && <button className={onPublishReady ? undefined : 'cse-primary'} onClick={() => reviewInterpretation()}>Review cycle</button>}{onPublishReady && <button className="cse-primary" disabled={publishing || saving || publishBusy || publishBlocked} title={publishBlocked ? 'Fix the highlighted cells to publish' : undefined} onClick={() => void publish()}>{publishing || publishBusy ? 'Publishing…' : 'Publish'}</button>}</div></div>}
-      {workspace && problemCount > 0 && <div className="cse-flags" role="region" aria-label="Cells to fix">
+      {twoScreen && revealAll && issueCount > 0 && <div className="cse-flags cse-publish-issues" role="region" aria-label="Cells to fix">
+        <strong role="status" title={issueDetails || undefined} aria-description={issueDetails || undefined}>{issueCount} {issueCount === 1 ? 'cell' : 'cells'} to fix before publishing</strong>
+        <div className="cse-issue-navigation">
+          <button type="button" disabled={issuePositions.length < 2} onClick={() => moveIssue(-1)}>Previous</button>
+          <button type="button" disabled={issuePositions.length < 2} onClick={() => moveIssue(1)}>Next</button>
+        </div>
+      </div>}
+      {workspace && problemCount > 0 && !(twoScreen && revealAll && issueCount > 0) && <div className="cse-flags" role="region" aria-label="Cells to fix">
         <strong>{showPercentHeader ? percentHeader : problemCount === 1 ? '1 thing to fix before publishing' : `${problemCount} things to fix before publishing`}</strong>
         <ul>{listedFlags.slice(0, 8).map(flag => <li key={`${flag.row}:${flag.column}`}>
           <button className={`cse-flag ${flagClassName(flag)}`} title={twoScreen ? undefined : flag.message} onClick={() => goToCell(flag.row, flag.column)}>

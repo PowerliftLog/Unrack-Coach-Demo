@@ -1,4 +1,4 @@
-import CoachExcelNextCyclePreview from './CoachExcelNextCyclePreview'
+import CoachExcelNextCyclePreview, { type NextCycleActions, type NextCycleSent } from './CoachExcelNextCyclePreview'
 import { readNextCycleRecovery, nextCycleRecoveryKey } from './coach-excel-next-cycle-recovery'
 import { coachExcelBetaPublicationRecoveryKey, readCoachExcelBetaPublicationRecovery, COACH_EXCEL_BETA_RECOVERY_CHANGED } from './coach-excel-publication-recovery'
 import type { createCoachExcelPublishApi } from './lib/coach-excel-publish-api'
@@ -24,12 +24,13 @@ import { createPercentMaxResolver, type PercentMaxResolver } from './lib/coach-p
 import { localToday } from './lib/local-date'
 import { CoachConvertPercentDialog, type PercentConversionRequest } from './CoachConvertPercentDialog'
 import { CoachExcelNextCycleError } from './lib/coach-excel-next-cycle-client'
-import type { CoachCycleRunningState, CoachCycleRunningUpdateInput, CoachExcelNextCyclePublishResult } from './lib/coach-excel-next-cycle-api'
+import type { CoachCycleRunningState, CoachCycleRunningUpdateInput } from './lib/coach-excel-next-cycle-api'
+import { useConfirm } from './ConfirmDialog'
 import { ModalDialog } from './ModalDialog'
 import { CoachWorkoutReset, type WorkoutResetApi } from './CoachWorkoutReset'
 import { CoachBuilderToolbar } from './CoachBuilderToolbar'
 import { CoachCycleStrip, classifyCycles, runningCycleProgress, type CycleDraft, type CycleSelection } from './CoachCycleStrip'
-import { builderStatus, cycleSendState, queuedDraftId, type Queued } from './lib/cycle-send-state'
+import { queuedDraftId, type Queued } from './lib/cycle-send-state'
 import './coach-cycle-draft-workspace.css'
 
 export type CoachExcelBetaReview = {
@@ -251,7 +252,8 @@ function DraftWorkspace({ excelBetaReview, workoutResetApi, api, excelPublishApi
     queueRef.current = value
     setQueuedState(value)
   }
-  const sendReceipt = useRef<{ result: CoachExcelNextCyclePublishResult; name: string } | null>(null)
+  const nextCycleActions = useRef<NextCycleActions>(null)
+  const { confirm, confirmDialog } = useConfirm()
   const { ask, modal } = useBuilderDialog()
   const [attemptedCycle, setAttemptedCycle] = useState<CycleSelection>()
   const [intakeReadFailed, setIntakeReadFailed] = useState(false)
@@ -328,6 +330,9 @@ function DraftWorkspace({ excelBetaReview, workoutResetApi, api, excelPublishApi
   const [names, setNames] = useState<Record<string, DraftLabel>>({})
   const [drawer, setDrawer] = useState(false)
   const [published, setPublished] = useState('')
+  const [publishedRecovery, setPublishedRecovery] = useState('')
+  const [publishedVersions, setPublishedVersions] = useState<Record<string, number>>({})
+  const [runningUnconfirmed, setRunningUnconfirmed] = useState(false)
   const [opened, setOpened] = useState<OpenDraft | null>(null)
   const openRef = useRef<OpenDraft | null>(null)
   const edits = useRef<CoachSheetDraft | null>(null)
@@ -345,9 +350,19 @@ function DraftWorkspace({ excelBetaReview, workoutResetApi, api, excelPublishApi
   const [fatal, setFatal] = useState(false)
   const [betaRecoveryOnly, setBetaRecoveryOnly] = useState(false)
   const [hasPending, setHasPending] = useState(false)
+  const [editVersion, setEditVersion] = useState(0)
+  const [autosaving, setAutosaving] = useState(false)
+  const [saveFailed, setSaveFailed] = useState(false)
+  const savingDraft = useRef<Promise<boolean> | null>(null)
+  const leaving = useRef(false)
+  const autosaveTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
   const [running, setRunning] = useState<Running | null>(null)
   const runningRequest = useRef<CoachCycleRunningUpdateInput | null>(null)
-  const [runningBusy, setRunningBusy] = useState(false)
+  const runningPublish = useRef<Promise<void> | null>(null)
+  const runningRefreshes = useRef(new Set<Promise<boolean>>())
+  const [updatingRunning, setUpdatingRunning] = useState(false)
+  const [refreshingRunning, setRefreshingRunning] = useState(false)
+  const runningBusy = updatingRunning || refreshingRunning
   const [resetRefreshFailed, setResetRefreshFailed] = useState(false)
   const runningApi = excelBetaReview?.nextCycleApi?.runningState && excelBetaReview.nextCycleApi.runningUpdate ? excelBetaReview.nextCycleApi : null
   /** Read the exact draft link, with null reserved for an unavailable check. */
@@ -433,7 +448,10 @@ function DraftWorkspace({ excelBetaReview, workoutResetApi, api, excelPublishApi
     if (twoScreen) {
       setAttemptedCycle(undefined)
       setToolbarState(null)
-      if (openRef.current?.id !== value?.id) { setDrawer(false); setPublished('') }
+      if (openRef.current?.id !== value?.id) {
+        setPublished(''); setRunningUnconfirmed(false)
+      }
+      setSaveFailed(false)
     }
     openRef.current = value; setOpened(value); edits.current = value?.initial ?? null
     setSourceClean(Boolean(value?.saved && edits.current && snapshot(edits.current) === value.saved))
@@ -510,9 +528,22 @@ function DraftWorkspace({ excelBetaReview, workoutResetApi, api, excelPublishApi
   const needsLeaveDecision = () => Boolean(templatePending.current || pending.current || hasEdits())
   useBuilderBeforeUnload(() => twoScreen && needsLeaveDecision())
 
-  function leaveEdits(): true | Promise<boolean> {
+  function leaveEdits(skipAutosave = saveFailed, deadline?: number): true | Promise<boolean> {
     if (!needsLeaveDecision()) return true
+    if (twoScreen) return flushBeforeLeaving(skipAutosave, deadline)
     return confirmLeaveEdits()
+  }
+  async function flushBeforeLeaving(skipAutosave: boolean, deadline?: number) {
+    if (leaving.current) return false
+    leaving.current = true
+    try {
+      if (!skipAutosave && (hasEdits() || pending.current)) {
+        const save = flushAutosave()
+        if (deadline === undefined) await save
+        else if (!await waitForLeaveWork([save], deadline)) return false
+      }
+      return alive.current && (!needsLeaveDecision() || await confirmLeaveEdits())
+    } finally { leaving.current = false }
   }
   async function confirmLeaveEdits() {
     if (templatePending.current && await ask({
@@ -536,7 +567,7 @@ function DraftWorkspace({ excelBetaReview, workoutResetApi, api, excelPublishApi
     })
     if (choice === 'stay' || !alive.current || current !== openRef.current) return false
     if (choice === 'continue') return true
-    if (sheet.current) return sheet.current.save()
+    if (twoScreen) return flushAutosave()
     const draft = edits.current
     if (!draft) return false
     try { await save(draft); return true }
@@ -674,15 +705,47 @@ function DraftWorkspace({ excelBetaReview, workoutResetApi, api, excelPublishApi
       }
       setDrafts(list => [record, ...list.filter(item => item.draft_id !== record.draft_id)])
       if (twoScreen) setNames(labels => ({ ...labels, [record.draft_id]: labelFor(record.source.intake, record.revision) }))
-      if (edits.current && snapshot(edits.current) !== saved) {
+      if (!twoScreen && edits.current && snapshot(edits.current) !== saved) {
         setMessage(`Revision ${record.revision} is stored. Newer edits remain unsaved; save them next.`)
         throw new Error('Newer edits remain unsaved')
       }
       note(`Private draft saved and verified at revision ${record.revision}. Nothing was published.`)
     } catch (error) {
-      if (alive.current && pending.current) setMessage(`${errorMessage(error)}${blockedError(error) ? '' : ' Save is unconfirmed; retry the same save before submitting a new source. Your edits remain here.'}`)
+      if (alive.current && pending.current) {
+        const detail = errorMessage(error)
+        setMessage(twoScreen && !blockedError(error) ? '' : `${detail}${blockedError(error) ? '' : ' Save is unconfirmed; retry the same save before submitting a new source. Your edits remain here.'}`)
+      }
       throw error
     } finally { busyRef.current = false; if (alive.current) setBusy(false) }
+  }
+  function flushAutosave(drain = true): Promise<boolean> {
+    clearTimeout(autosaveTimer.current)
+    if (savingDraft.current) {
+      return drain ? savingDraft.current.then(ok => ok && flushAutosave()) : savingDraft.current
+    }
+    if (!hasEdits() && !pending.current) return Promise.resolve(true)
+    if (busyRef.current || blocked || fatal || openRef.current?.previous) return Promise.resolve(false)
+    const id = openRef.current?.id
+    const task = async () => {
+      setAutosaving(true)
+      try {
+        // Resolve the original receipt before attempting any edits made during that save.
+        do {
+          const draft = pending.current?.source ?? edits.current
+          if (!draft || !alive.current || openRef.current?.id !== id) return false
+          await save({ ...draft, sheets: draft.sheets as Sheet[] })
+        } while (drain && hasEdits() && alive.current && openRef.current?.id === id)
+        setSaveFailed(false)
+        return alive.current && openRef.current?.id === id
+      } catch {
+        if (alive.current) setSaveFailed(true)
+        return false
+      } finally {
+        if (alive.current) setAutosaving(false)
+      }
+    }
+    savingDraft.current = task().finally(() => { savingDraft.current = null })
+    return savingDraft.current
   }
   async function retryPending() {
     const request = pending.current
@@ -827,6 +890,11 @@ function DraftWorkspace({ excelBetaReview, workoutResetApi, api, excelPublishApi
     const clean = Boolean(openRef.current?.saved && snapshot(draft) === openRef.current.saved)
     setSourceClean(clean)
     if (changed) {
+      if (twoScreen) {
+        setEditVersion(version => version + 1)
+        const id = openRef.current?.id
+        if (id) clearPublished(id)
+      }
       clearPublishPreview()
       setPreviewNotice(clean ? 'Request a fresh server preview for the saved revision.' : 'The worksheet changed. Save and verify these edits before requesting a fresh server preview.')
     }
@@ -871,23 +939,48 @@ function DraftWorkspace({ excelBetaReview, workoutResetApi, api, excelPublishApi
       }
     } finally { busyRef.current = false; if (alive.current) { setBusy(false); setPreviewLoading(false) } }
   }
-  async function publishRunning() {
+  function publishRunning(retryOnly = false) {
+    if (runningPublish.current || runningBusy) return
+    runningPublish.current = runRunningPublish(retryOnly).finally(() => { runningPublish.current = null })
+  }
+  async function runRunningPublish(retryOnly: boolean) {
     const current = openRef.current, api2 = runningApi
-    if (!current || !running || !api2?.runningUpdate || !excelBetaReview || runningBusy) return
-    setRunningBusy(true); setPublished(''); note('Checking what the athlete has done…')
+    if (!current || !running || !api2?.runningUpdate || !excelBetaReview) return
+    const retained = runningRequest.current
+    const retry = retained?.draft === current.id && (retryOnly || retained.expected_revision === current.revision)
+    if (retryOnly && !retry) return
+    setUpdatingRunning(true); setPublished(''); note('Checking what the athlete has done…')
     try {
-      const fresh = await readRunning(current.id)
+      const checked = await readRunningState(current.id)
       if (!alive.current) return
-      if (!fresh) { setRunning(null); setMessage(`This sheet is no longer ${athleteName}’s running program. Nothing was published.`); return }
+      if (retryOnly && !checked) {
+        setMessage('The running cycle could not be checked. Try checking the update again.')
+        return
+      }
+      if (!retryOnly && !checked?.linked) {
+        setRunning(null); setMessage(`This sheet is no longer ${athleteName}’s running program. Nothing was published.`); return
+      }
+      // A retry uses the original request even if the active assignment has since changed.
+      // The server checks its receipt before it checks whether the assignment is still active.
+      const fresh = checked?.linked ? checked : running
       const doneKey = (rows: { week: number; weekday: number }[]) => rows.map(row => `${row.week}:${row.weekday}`).sort().join(',')
-      if (doneKey(fresh.done) !== doneKey(running.done)) {
-        setRunning(fresh); runningRequest.current = null
+      if (!retryOnly && doneKey(fresh.done) !== doneKey(running.done)) {
+        setRunning(fresh); runningRequest.current = null; setRunningUnconfirmed(false)
         open({ ...current, mount: current.mount + 1, initial: edits.current ?? current.initial, completed: runningCompleted(fresh) })
         setMessage(RUNNING_MESSAGES.RUNNING_UPDATE_DONE_CHANGED)
         return
       }
       setRunning(fresh)
-      if (fresh.opened.length && !runningRequest.current
+      if (twoScreen && !retry) {
+        const left = runningCycleProgress(fresh, cycles.current, runningEnd, priorRunningDraft).workoutsLeft
+        const workouts = left === null ? 'workouts' : `${left} workout${left === 1 ? '' : 's'}`
+        if (!await confirm({
+          title: `Update the ${workouts} ${athleteName} hasn't done yet?`,
+          body: <>Done workouts don't change.{fresh.opened.length > 0 && <><br />{`${athleteName} may be working out right now.`}</>}</>,
+          confirmLabel: 'Update workouts', cancelLabel: 'Keep editing',
+        })) return
+      }
+      if (!twoScreen && fresh.opened.length && !runningRequest.current
         && await ask({
           title: 'Send changes while the athlete may be working out?',
           body: `${athleteName} opened ${fresh.opened.map(dayLabel).join(', ')} in the last 3 hours and may be working out now. A workout locks as soon as they log a set.`,
@@ -896,8 +989,11 @@ function DraftWorkspace({ excelBetaReview, workoutResetApi, api, excelPublishApi
         setMessage('Not published. Your saved edits remain here.'); return
       }
       if (!alive.current) return
-      const input: CoachCycleRunningUpdateInput = runningRequest.current && runningRequest.current.draft === current.id && runningRequest.current.expected_revision === current.revision
-        ? runningRequest.current
+      if (twoScreen && (current !== openRef.current || (!retry && hasEdits()))) {
+        setMessage('The worksheet changed. Check it and publish again.'); return
+      }
+      const input: CoachCycleRunningUpdateInput = retry && retained
+        ? retained
         : { request_id: crypto.randomUUID(), gym, athlete, draft: current.id, expected_revision: current.revision, expected_assignment: fresh.assignment_id,
             expected_done: fresh.done.map(row => [row.week, row.weekday] as [number, number]), expected_gate_epoch: excelBetaReview.gateEpoch }
       runningRequest.current = input
@@ -905,24 +1001,33 @@ function DraftWorkspace({ excelBetaReview, workoutResetApi, api, excelPublishApi
       const result = await api2.runningUpdate(input)
       if (!alive.current) return
       runningRequest.current = null
+      setRunningUnconfirmed(false)
+      if (twoScreen) {
+        await updateRunningAfterPublish()
+        if (!alive.current) return
+        markPublished(input.draft, input.expected_revision)
+      }
       if (result.status === 'no_changes') {
         setMessage('Nothing to update: the workouts still to come already match this sheet.')
-        if (twoScreen) await updateRunningAfterPublish()
         return
       }
       const count = result.changed_days.length
       setMessage('')
       setPublished(`Updated ${count} ${count === 1 ? 'workout' : 'workouts'} in “${fresh.program_name}” for ${athleteName} (${result.changed_days.map(([week, weekday]) => dayLabel({ week, weekday })).join(', ')}). Done workouts did not change.`)
-      if (twoScreen) await updateRunningAfterPublish()
-      else {
+      if (!twoScreen) {
         const after = await readRunning(current.id)
         if (alive.current && after) setRunning(after)
       }
     } catch (error) {
       if (!alive.current) return
+      setRunningUnconfirmed(false)
       if (error instanceof CoachExcelNextCycleError) {
         if (error.code === 'session_expired' || error.code === 'access_denied') { runningRequest.current = null; setFatal(true); return }
-        if (error.code === 'ambiguous' || error.code === 'network' || error.code === 'retryable') { setMessage('The update could not be confirmed. Publish again to retry the same update; it will not be applied twice.'); return }
+        if (error.code === 'ambiguous' || error.code === 'network' || error.code === 'retryable') {
+          if (twoScreen) setRunningUnconfirmed(true)
+          else setMessage('The update could not be confirmed. Publish again to retry the same update; it will not be applied twice.')
+          return
+        }
         runningRequest.current = null
         if (error.code === 'conflict' && error.reason && RUNNING_MESSAGES[error.reason]) {
           if (error.reason === 'RUNNING_UPDATE_DONE_CHANGED' || error.reason === 'RUNNING_UPDATE_WORKOUT_STARTED') {
@@ -935,10 +1040,23 @@ function DraftWorkspace({ excelBetaReview, workoutResetApi, api, excelPublishApi
       }
       runningRequest.current = null
       setMessage('The update could not be published. Nothing changed. Try again.')
-    } finally { if (alive.current) setRunningBusy(false) }
+    } finally { if (alive.current) setUpdatingRunning(false) }
   }
   const [publishRequest, setPublishRequest] = useState(0)
   const [publishBusy, setPublishBusy] = useState(false)
+  const nextCycleWork = useRef<{ done: Promise<void>; finish(): void } | null>(null)
+  const publishBusyChanged = useCallback((active: boolean) => {
+    setPublishBusy(active)
+    // The preview owns the publish request and reports when its work settles.
+    if (active && !nextCycleWork.current) {
+      let finish!: () => void
+      const done = new Promise<void>(resolve => { finish = resolve })
+      nextCycleWork.current = { done, finish }
+    } else if (!active) {
+      nextCycleWork.current?.finish()
+      nextCycleWork.current = null
+    }
+  }, [])
   const [library, setLibrary] = useState(false)
   const nameCopy = useRef<string | null>(null)
   useLayoutEffect(() => {
@@ -946,10 +1064,41 @@ function DraftWorkspace({ excelBetaReview, workoutResetApi, api, excelPublishApi
     nameCopy.current = null
     if (draftId && draftId === opened?.id) sheet.current?.openSettings({ focusName: true })
   }, [opened?.id])
-  const navigationAvailable = () => !busyRef.current && !(twoScreen && (runningBusy || publishBusy))
+  useEffect(() => {
+    if (!twoScreen || busy || runningBusy || publishBusy || blocked || fatal || saveFailed || sourceClean || !hasEdits()) return
+    autosaveTimer.current = setTimeout(() => { void flushAutosave(false) }, 1500)
+    return () => clearTimeout(autosaveTimer.current)
+  }, [twoScreen, busy, runningBusy, publishBusy, blocked, fatal, saveFailed, sourceClean, editVersion, opened?.id]) // eslint-disable-line react-hooks/exhaustive-deps
+
+  const navigationAvailable = () => (!busyRef.current || Boolean(twoScreen && savingDraft.current))
+    && !(twoScreen && (runningPublish.current || runningRefreshes.current.size || nextCycleWork.current))
+  async function waitForLeaveWork(work: Promise<unknown>[], deadline: number) {
+    let timer: ReturnType<typeof setTimeout> | undefined
+    try {
+      const settled = await Promise.race([
+        Promise.allSettled(work).then(() => true),
+        new Promise<boolean>(resolve => { timer = setTimeout(() => resolve(false), Math.max(0, deadline - Date.now())) }),
+      ])
+      if (!settled && alive.current) setMessage('The builder is still working. Wait a moment and try leaving again.')
+      return settled
+    } finally { clearTimeout(timer) }
+  }
+  async function requestLeave() {
+    const deadline = Date.now() + 10_000
+    let skipAutosave = saveFailed
+    while (alive.current) {
+      const saving = savingDraft.current
+      const work = [runningPublish.current, nextCycleWork.current?.done ?? null, saving, ...runningRefreshes.current]
+        .filter(task => task !== null)
+      if (!work.length) return navigationAvailable() && await leaveEdits(skipAutosave, deadline)
+      if (!await waitForLeaveWork(work, deadline)) return false
+      if (saving) skipAutosave = !await saving
+    }
+    return false
+  }
   useImperativeHandle(twoScreen ? navigationRef : undefined, () => ({
-    canLeave: () => navigationAvailable() && !needsLeaveDecision(),
-    requestLeave: async () => navigationAvailable() && await leaveEdits(),
+    canLeave: () => navigationAvailable() && !savingDraft.current && !needsLeaveDecision(),
+    requestLeave,
   }))
   const readOnly = Boolean(opened?.previous)
   const selectedCycle: CycleSelection | undefined = !opened ? undefined : readOnly
@@ -962,19 +1111,21 @@ function DraftWorkspace({ excelBetaReview, workoutResetApi, api, excelPublishApi
   const cycles = classifyCycles(cycleDrafts, stripRunning, today, openCycle, queuedDraftId(queued))
   const runningEnd = currentProgram?.id === stripRunning?.assignment_id ? currentProgram?.endOn : undefined
   const runningSelected = opened && stripRunning?.draft_id === opened.id ? stripRunning : null
-  const queuedSelected = opened?.id === queuedDraftId(queued) ? queued : null
   const progress = stripRunning && runningCycleProgress(stripRunning, cycles.current, runningEnd, priorRunningDraft)
-  const status = opened && (toolbarState || edits.current) ? builderStatus({
-    sendState: cycleSendState({
-      kind: runningSelected ? 'running' : queuedSelected ? 'queued' : 'draft',
-      revision: opened.revision,
-      published: runningSelected?.published_draft_revision ?? queuedSelected?.published_draft_revision,
-    }),
-    dirty: Boolean(edits.current && !sourceClean),
-    savedAt: opened.savedAt,
-    queuedStart: queuedSelected?.start_on,
-    progress: runningSelected && progress,
-  }) : undefined
+  const alreadyPublished = Boolean(opened && sourceClean && publishedVersions[opened.id] === opened.revision)
+  function clearPublished(id: string) {
+    setPublishedVersions(versions => {
+      if (versions[id] === undefined) return versions
+      const remaining = { ...versions }
+      delete remaining[id]
+      return remaining
+    })
+  }
+  function markPublished(id: string, revision: number) {
+    if (openRef.current?.id === id && openRef.current.revision === revision && !hasEdits()) {
+      setPublishedVersions(versions => ({ ...versions, [id]: revision }))
+    }
+  }
   function selectCycle(selection: CycleSelection) {
     if (attemptedCycle && ((selection.kind === 'new' && selectedCycle?.kind === 'new')
       || ('draftId' in selection && selection.draftId === opened?.id))) {
@@ -987,7 +1138,16 @@ function DraftWorkspace({ excelBetaReview, workoutResetApi, api, excelPublishApi
     void refreshQueuedAfterMutation()
     await refreshRunning()
   }
-  async function refreshRunning() {
+  function refreshRunning() {
+    setRefreshingRunning(true)
+    const task = readAndApplyRunning().finally(() => {
+      runningRefreshes.current.delete(task)
+      if (alive.current && !runningRefreshes.current.size) setRefreshingRunning(false)
+    })
+    runningRefreshes.current.add(task)
+    return task
+  }
+  async function readAndApplyRunning() {
     const currentId = openRef.current?.id
     const live = await readRunningState(null)
     if (!alive.current || openRef.current?.id !== currentId || !live) return false
@@ -1015,11 +1175,9 @@ function DraftWorkspace({ excelBetaReview, workoutResetApi, api, excelPublishApi
     setMessage(`${label} cleared.`)
   }
   async function retryResetRefresh() {
-    setRunningBusy(true)
     const refreshed = await refreshRunning()
     if (!alive.current) return
     setResetRefreshFailed(!refreshed)
-    setRunningBusy(false)
   }
 
   async function copyFromLibrary(record: CoachCycleDraftRecord, clientName: string, fromLibrary = false) {
@@ -1034,68 +1192,66 @@ function DraftWorkspace({ excelBetaReview, workoutResetApi, api, excelPublishApi
       open({ id: copy.draftId, revision: 0, initial: { ...copy.source, sheets: copy.source.sheets as Sheet[] }, mount: (openRef.current?.mount ?? 0) + 1 })
       setBlocked(false); setLibrary(false); setPublished(''); setRunning(null); runningRequest.current = null
       const date = shortDay(start)
-      setMessage(nameAfterUse ? `Copied. Starts ${date}. Name it, check the weights, then send.`
+      setMessage(nameAfterUse ? `Copied. Starts ${date}. Name it, check the weights, then publish.`
         : `Copied “${record.source.intake.name}” from ${clientName} into a new draft for ${athleteName}, starting ${date}. Check the weights for ${athleteName}, then save or publish.`)
     } catch { setMessage('That cycle could not be copied. Open it on its own client and check its sheet.') }
   }
-  const publishSection = useRef<HTMLElement>(null)
   let legacyRecovery = false
   if (excelBetaReview?.nextCycleApi) {
-    try { legacyRecovery = Boolean(readCoachExcelBetaPublicationRecovery(ownerSubject, { gym, athlete })) } catch { legacyRecovery = true }
+    try { legacyRecovery = Boolean(readCoachExcelBetaPublicationRecovery(ownerSubject, scope)) } catch { legacyRecovery = true }
   }
-  const nextCycle = Boolean(excelBetaReview?.nextCycleApi && !legacyRecovery)
   const nextClient = excelBetaReview?.nextCycleApi
-  const previewClient = twoScreen && nextClient ? {
-    ...nextClient,
-    async cancel(input: Parameters<typeof nextClient.cancel>[0]) {
-      const result = await nextClient.cancel(input)
-      if (alive.current) {
-        setPublished('')
-        void updateRunningAfterPublish()
-      }
-      return result
-    },
-    async publish(input: Parameters<typeof nextClient.publish>[0]) {
-      const name = (openRef.current?.id === input.draft && edits.current?.intake.name) || 'The new cycle'
-      const result = await nextClient.publish(input)
-      sendReceipt.current = { result, name }
-      return result
-    },
-  } : nextClient
+  const nextCycle = Boolean(nextClient && !legacyRecovery)
   function announceSend(note: string) {
-    const receipt = sendReceipt.current
-    sendReceipt.current = null
-    if (twoScreen && receipt) {
-      const { result, name } = receipt
-      const left = result.remaining
-      setPublished(result.status === 'pending'
-        ? left ? `Sent. ${athleteName} finishes the current cycle first (${left} workout${left === 1 ? '' : 's'} left); ${name} starts after that.`
-          : `Sent. ${name} is waiting to start.`
-        : `Sent. ${name} is on the phone.`)
-    } else setPublished(note)
+    setPublished(note)
     setMessage('')
-    if (twoScreen) void updateRunningAfterPublish()
   }
-  const betaReview = excelBetaReview && previewClient && !legacyRecovery ? <CoachExcelNextCyclePreview api={previewClient} gateEpoch={excelBetaReview.gateEpoch} reviewEpoch={reviewEpoch} autoPreview={publishRequest} autoPublish
-    onBusyChange={setPublishBusy} onNeedsAttention={() => setDrawer(true)} onPublished={announceSend}
+  async function readQueuedForPublish() {
+    if (!excelBetaReview) return null
+    const state = await nextClient?.queuedState?.({ ...scope, expected_gate_epoch: excelBetaReview.gateEpoch })
+    return state?.queued ? state : null
+  }
+  const inlinePublish = twoScreen ? {
+    actions: nextCycleActions,
+    readQueued: readQueuedForPublish,
+    readDraft: (draft: string) => api.read({ ...scope, draft }),
+    onQueueChange: () => { void updateRunningAfterPublish() },
+    onCancelled: (target: Queued) => { setPublished(''); if (target.draft_id) clearPublished(target.draft_id) },
+    onSent: async ({ draft, revision, name, start, status, remaining }: NextCycleSent) => {
+      // The preview calls onQueueChange just before onSent, starting the running refresh.
+      await Promise.all([...runningRefreshes.current, nextCycleWork.current?.done])
+      if (!alive.current) return
+      markPublished(draft, revision)
+      announceSend(status === 'pending'
+        ? remaining ? `Published. ${athleteName} finishes the current cycle first (${remaining} workout${remaining === 1 ? '' : 's'} left). ${name} starts after that.`
+          : `Published. ${name} is waiting to start.`
+        : `Published. ${name} is on ${athleteName}'s phone${start ? `, starting ${shortDay(start).replace(',', '')}` : ''}.`)
+    },
+  } : undefined
+  const betaReview = excelBetaReview && nextClient && !legacyRecovery ? <CoachExcelNextCyclePreview api={nextClient} inline={inlinePublish} gateEpoch={excelBetaReview.gateEpoch} reviewEpoch={reviewEpoch} autoPreview={publishRequest} autoPublish
+    onBusyChange={publishBusyChanged} onNeedsAttention={twoScreen ? undefined : () => setDrawer(true)} onPublished={announceSend}
     athleteName={athleteName} currentProgram={currentProgram}
     input={{ gym, athlete, draft: opened?.id ?? '', expected_revision: opened?.revision ?? 0 }} sourceHash={opened?.sourceHash ?? ''} ownerSubject={ownerSubject}
     recoveryOnly={betaRecoveryOnly} disabled={readOnly || fatal || busy || !opened?.revision || !sourceClean || hasPending || blocked || hasTemplatePending}
     onConflict={() => { clearPublishPreview(); setBlocked(true); setMessage('The saved draft or current program changed. Your edits remain here. Reload the saved draft before previewing again.') }}
     onAccessEnded={allowRecovery => { open(null); edits.current = null; pending.current = null; setDrafts([]); setTemplates([]); setBetaRecoveryOnly(Boolean(allowRecovery)); setFatal(true) }} />
-    : excelBetaReview && <CoachExcelBetaSavedDraftPreview api={excelBetaReview.previewApi} publishApi={excelBetaReview.publishApi} gateEpoch={excelBetaReview.gateEpoch} reviewEpoch={reviewEpoch}
+    : excelBetaReview && (!twoScreen || legacyRecovery || betaPublicationPending || betaRecoveryOnly || betaRecoveryError) && <CoachExcelBetaSavedDraftPreview inline={twoScreen} onRecoveryResult={setPublishedRecovery} api={excelBetaReview.previewApi} publishApi={excelBetaReview.publishApi} gateEpoch={excelBetaReview.gateEpoch} reviewEpoch={reviewEpoch}
     input={{ gym, athlete, draft: opened?.id ?? '', expected_revision: opened?.revision ?? 0 }} sourceHash={opened?.sourceHash ?? ''} ownerSubject={ownerSubject}
     recoveryOnly={betaRecoveryOnly || legacyRecovery} disabled={readOnly || fatal || busy || !opened?.revision || !sourceClean || hasPending || blocked || hasTemplatePending}
     onConflict={() => { clearPublishPreview(); setBlocked(true); setMessage('The saved draft or current program changed. Your edits remain here. Reload the saved draft before previewing again.') }}
     onAccessEnded={allowRecovery => { open(null); edits.current = null; pending.current = null; setDrafts([]); setTemplates([]); setBetaRecoveryOnly(Boolean(allowRecovery)); setFatal(true) }} />
-  const resultBanner = published && <div className="ccd-published" role="status"><span aria-hidden="true">✓</span><p>{published}</p><button className="ccd-quiet" onClick={() => setDrawer(true)}>Details</button><button className="ccd-quiet" aria-label="Dismiss" onClick={() => setPublished('')}>×</button></div>
+  const resultBanner = published && <div className="ccd-published" role="status"><span aria-hidden="true">✓</span><p>{published}</p>{!twoScreen && <button className="ccd-quiet" onClick={() => setDrawer(true)}>Details</button>}<button className="ccd-quiet" aria-label="Dismiss" onClick={() => setPublished('')}>×</button></div>
   if (fatal) return <section className="ccd-workspace"><p role="alert">Draft access ended. Sign in again or return to your client list.</p><button onClick={onBack}>Back to clients</button>{betaRecoveryOnly && betaReview}</section>
   return <section className={twoScreen ? "ccd-workspace ccd-two-screen" : "ccd-workspace"} aria-label="Private cycle drafts">
     {modal}
+    {twoScreen && confirmDialog}
     {twoScreen ? <header className="ccb-header">
       <h1>{athleteName}</h1>
       <CoachCycleStrip cycles={cycles} running={stripRunning} progress={progress} today={today} queued={queued} loading={loading} selected={selectedCycle} attempted={attemptedCycle}
-        disabled={loading || busy || publishBusy || runningBusy} onSelect={selectCycle}
+        disabled={loading || busy && !autosaving || publishBusy || runningBusy} onSelect={selectCycle}
+        queuedAction={queued?.draft_id && nextCycle && <button type="button" className="ccb-queued-action"
+          disabled={busy || publishBusy || runningBusy || betaPublicationPending || runningUnconfirmed || Boolean(betaRecoveryError)}
+          onClick={() => nextCycleActions.current?.requestCancel(queued)}>Cancel queued program</button>}
         nowAction={workoutResetApi && stripRunning && <CoachWorkoutReset key={stripRunning.assignment_id}
           api={workoutResetApi} gym={gym} athlete={athlete} athleteName={athleteName} assignment={stripRunning.assignment_id}
           weeks={progress?.weeks ?? 0} done={stripRunning.done}
@@ -1121,20 +1277,30 @@ function DraftWorkspace({ excelBetaReview, workoutResetApi, api, excelPublishApi
     {!twoScreen && <p role="status" className="ccd-message">{message}</p>}
     {!twoScreen && resultBanner}
     {opened && !readOnly && (hasPending || blocked) && <div className="ccd-actions">
-      {hasPending && !blocked && <button disabled={busy} onClick={() => void retryPending()}>Retry unconfirmed save</button>}
+      {!twoScreen && hasPending && !blocked && <button disabled={busy} onClick={() => void retryPending()}>Retry unconfirmed save</button>}
       {blocked && <button disabled={busy} onClick={() => void load(opened.id)}>Reload saved draft (discard edits)</button>}
     </div>}
     {twoScreen && <CoachBuilderToolbar sheet={sheet} state={toolbarState}
-      status={status} sendChanges={Boolean(runningSelected || queuedSelected)}
-      busy={loading || busy || publishBusy || runningBusy} saveBlocked={blocked || fatal}
-      onLibrary={libraryClients ? () => setLibrary(true) : undefined} onStatus={() => setDrawer(true)} drawerOpen={drawer}
+      autosaving={autosaving || Boolean(toolbarState?.dirty && !blocked && !saveFailed)} saveFailed={saveFailed && !blocked} savedAt={opened?.savedAt}
+      onRetrySave={() => void flushAutosave()} published={alreadyPublished}
+      busy={loading || busy || publishBusy || runningBusy} saveBlocked={blocked || fatal || saveFailed || hasTemplatePending || betaPublicationPending || runningUnconfirmed || Boolean(betaRecoveryError)}
+      onLibrary={libraryClients ? () => setLibrary(true) : undefined}
       onCopy={opened?.previous ? () => copyFromLibrary(opened.previous!, athleteName) : undefined} />}
     {twoScreen && resultBanner}
+    {/* Keep recovery mounted outside the editor so it survives switching drafts. */}
+    {twoScreen && <div className="ccb-publication-notices">
+      {betaReview}
+      {publishedRecovery && !legacyRecovery && <p role="status" className="ccd-toolbar-notice">{publishedRecovery}</p>}
+    </div>}
+    {twoScreen && runningUnconfirmed && <div className="ccd-toolbar-notice ccd-actions" role="alert">
+      <p>The update could not be confirmed. Retry the same update to check what reached the phone.</p>
+      <button type="button" disabled={busy || runningBusy || publishBusy} onClick={() => void publishRunning(true)}>Retry publish</button>
+    </div>}
     {twoScreen && message && <p role="status" className="ccd-toolbar-notice">{message}</p>}
     {twoScreen && resetRefreshFailed && <p className="ccd-note">The running cycle couldn’t be refreshed. <button type="button"
       disabled={loading || busy || publishBusy || runningBusy} onClick={() => void retryResetRefresh()}>Refresh running cycle</button></p>}
     {readOnly && <p className="ccb-readonly">This cycle's dates have passed, so it opens read-only. Use as start for next cycle to reuse it.</p>}
-    {opened && <CoachSheetEditorProof key={`${opened.id}:${opened.mount}`} initialDraft={opened.initial} initialClientId={athlete} cycleId={opened.id} clientOptions={[{ id: athlete, name: athleteName }]} localPersistence={false} serverClean={sourceClean} onDraftChange={readOnly ? undefined : draftChanged} onSaveDraft={readOnly ? undefined : save}
+    {opened && <CoachSheetEditorProof key={`${opened.id}:${opened.mount}`} initialDraft={opened.initial} initialClientId={athlete} cycleId={opened.id} clientOptions={[{ id: athlete, name: athleteName }]} localPersistence={false} serverClean={sourceClean} onDraftChange={readOnly ? undefined : draftChanged} onSaveDraft={readOnly ? undefined : save} onFlushAutosave={twoScreen ? flushAutosave : undefined}
       exerciseReference={athleteHistory ? name => <ExercisePastPerformance name={name} state={historyState} layout="table" /> : undefined}
       percentMaxes={percentMaxes} onConvertPercent={readOnly ? undefined : setConversion}
       onSaveMax={twoScreen && !readOnly && saveProgrammingMaxV1 ? saveTrainingMax : undefined}
@@ -1146,10 +1312,9 @@ function DraftWorkspace({ excelBetaReview, workoutResetApi, api, excelPublishApi
       completedWorkouts={opened.completed} exerciseByWeek={EXERCISE_BY_WEEK} />}
     {conversion && <CoachConvertPercentDialog {...conversion} onClose={() => setConversion(null)}
       apply={changes => { conversion.apply(changes); setConversion(null) }} />}
-    {/* One render site for the publish panel, outside the editor's key, so opening or saving a draft never remounts an in-flight publish.
-        The drawer only hides it; a pending publication opens it by itself. */}
-    {(excelBetaReview || twoScreen) && <><div className={drawer || betaPublicationPending || Boolean(betaRecoveryError) ? 'ccd-scrim open' : 'ccd-scrim'} onClick={() => { if (!betaPublicationPending) setDrawer(false) }} />
-      <aside ref={publishSection} className={drawer || betaPublicationPending || Boolean(betaRecoveryError) ? 'ccd-publish ccd-drawer open' : 'ccd-publish ccd-drawer'} aria-label="Publish details" inert={!(drawer || betaPublicationPending || Boolean(betaRecoveryError))}>
+    {/* The legacy drawer hides the panel while leaving any retained request mounted. */}
+    {!twoScreen && excelBetaReview && <><div className={drawer || betaPublicationPending || Boolean(betaRecoveryError) ? 'ccd-scrim open' : 'ccd-scrim'} onClick={() => { if (!betaPublicationPending) setDrawer(false) }} />
+      <aside className={drawer || betaPublicationPending || Boolean(betaRecoveryError) ? 'ccd-publish ccd-drawer open' : 'ccd-publish ccd-drawer'} aria-label="Publish details" inert={!(drawer || betaPublicationPending || Boolean(betaRecoveryError))}>
         <div className="ccd-drawer-head"><h2>Publish details</h2><button onClick={() => setDrawer(false)}>Back to sheet</button></div>{betaReview ?? <p>Publishing is unavailable for this cycle.</p>}</aside></>}
     {library && libraryClients && <><div className="ccd-scrim open" onClick={() => setLibrary(false)} />
       <aside className="ccd-drawer open ccd-library-drawer" aria-label="Library"><CoachCycleLibrary api={api} erasedApi={erasedAthleteDraftApi} gym={gym} clients={libraryClients} targetName={athleteName} onUse={(record, clientName) => copyFromLibrary(record, clientName, true)} onClose={() => setLibrary(false)} /></aside></>}

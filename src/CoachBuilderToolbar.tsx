@@ -1,23 +1,24 @@
 import type { RefObject } from 'react'
 import type { CoachSheetActions, CoachSheetToolbarState } from './review/CoachSheetEditorProof'
 import { percentConversionLabel } from './lib/coach-percent-resolution'
-import type { BuilderStatus } from './lib/cycle-send-state'
 import './coach-builder.css'
 
-export type { BuilderStatus } from './lib/cycle-send-state'
 
 export const BUILDER_LOAD_TOOLS_VISIBLE = false
 
-export function CoachBuilderToolbar({ sheet, state, status, sendChanges, busy, saveBlocked, onLibrary, onStatus, drawerOpen, onCopy }: {
+const savedTime = new Intl.DateTimeFormat('en-US', { hour: 'numeric', minute: '2-digit' })
+
+export function CoachBuilderToolbar({ sheet, state, savedAt, autosaving, saveFailed, onRetrySave, published, busy, saveBlocked, onLibrary, onCopy }: {
   sheet: RefObject<CoachSheetActions | null>
   state: CoachSheetToolbarState | null
-  status?: BuilderStatus
-  sendChanges?: boolean
+  savedAt?: string
+  autosaving?: boolean
+  saveFailed?: boolean
+  onRetrySave(): void
+  published?: boolean
   busy: boolean
   saveBlocked: boolean
   onLibrary?: () => void
-  onStatus(): void
-  drawerOpen: boolean
   onCopy?: () => void
 }) {
   const working = busy || state?.saving || state?.publishing
@@ -42,12 +43,10 @@ export function CoachBuilderToolbar({ sheet, state, status, sendChanges, busy, s
     </div>}
     <div className="ccb-tool-group ccb-tool-end">
       {onCopy ? <button type="button" className="ccb-primary" disabled={working} onClick={onCopy}>Use as start for next cycle</button> : <>
-        {status && <button type="button" className={`ccb-status ccb-status-${status.kind}`} title="Send details" aria-live="polite" aria-expanded={drawerOpen} onClick={onStatus}>
-          <b>{status.title}</b>{status.detail && <small>{status.detail}</small>}
-        </button>}
-        <button type="button" disabled={!state || working || saveBlocked} onClick={() => void sheet.current?.save()}>{state?.saving ? 'Saving…' : 'Save'}</button>
-        <button type="button" className="ccb-primary" disabled={!state?.canPublish || working || saveBlocked}
-          onClick={() => void sheet.current?.publish()}>{state?.publishing ? 'Sending…' : sendChanges ? 'Send changes' : 'Send to phone'}</button>
+        <span className="ccb-save-status" role="status">{autosaving ? 'Saving…' : saveFailed ? "Couldn't save · " : savedAt ? `Saved ${savedTime.format(new Date(savedAt))}` : ''}</span>
+        {saveFailed && !autosaving && <button type="button" disabled={working} onClick={onRetrySave}>Retry</button>}
+        <button type="button" className="ccb-primary" disabled={!state?.canPublish || working || saveBlocked || published}
+          onClick={() => void sheet.current?.publish()}>{published ? 'Published ✓' : 'Publish'}</button>
       </>}
     </div>
   </div>

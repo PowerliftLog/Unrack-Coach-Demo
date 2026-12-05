@@ -8,13 +8,14 @@ import { CoachExcelBetaPreviewError, isCoachExcelBetaPreviewPage, type CoachExce
 type Props = {
   publishApi?: ReturnType<typeof createCoachExcelBetaPublishApi> | null; reviewEpoch?: number
   api: ReturnType<typeof createCoachExcelBetaPreviewApi>; input: Pick<CoachExcelBetaPreviewInput, 'gym' | 'athlete' | 'draft' | 'expected_revision'>
+  inline?: boolean; onRecoveryResult?(message: string): void
   recoveryOnly?: boolean; gateEpoch: number; sourceHash: string; ownerSubject?: string; disabled: boolean; onConflict(): void; onAccessEnded(allowHistoricalRecovery?: boolean): void
 }
 type Recovery = CoachExcelBetaPublicationRecovery
 export default function CoachExcelBetaSavedDraftPreview(props: Props) {
   return <ExcelPreview key={`${props.ownerSubject}:${props.input.gym}:${props.input.athlete}`} {...props} />
 }
-function ExcelPreview({ recoveryOnly = false, gateEpoch, api, publishApi, reviewEpoch, input, sourceHash, ownerSubject, disabled, onConflict, onAccessEnded }: Props) {
+function ExcelPreview({ inline, onRecoveryResult, recoveryOnly = false, gateEpoch, api, publishApi, reviewEpoch, input, sourceHash, ownerSubject, disabled, onConflict, onAccessEnded }: Props) {
   let recoveryKey: string | null = null
   try { recoveryKey = coachExcelBetaPublicationRecoveryKey(ownerSubject, { gym: input.gym, athlete: input.athlete }) } catch { /* The initialization effect reports the invalid owner/scope. */ }
   const [recoveryReady, setRecoveryReady] = useState(false)
@@ -50,17 +51,18 @@ function ExcelPreview({ recoveryOnly = false, gateEpoch, api, publishApi, review
   const alive = useRef(true), busy = useRef(false), disabledRef = useRef(disabled)
   disabledRef.current = disabled
   useEffect(() => { alive.current = true; return () => { alive.current = false } }, [])
-  useEffect(() => {
+  function loadRecovery() {
     if (!publishApi) return
     try {
+      setRecoveryError('')
       if (typeof navigator.locks?.request !== 'function') throw new Error('This browser cannot safely coordinate publication recovery across tabs.')
       const saved = readRecovery()
       if (saved) { pendingRef.current = saved.input; rejected.current = saved.rejected; setPending(saved.input); setPublicationMessage('An earlier publication request needs a historical status check before any retry.') }
       setRecoveryReady(true)
     } catch (cause) { setRecoveryError(cause instanceof Error ? cause.message : 'Safe publication recovery is unavailable.') }
-    // This component is remounted whenever the authenticated owner or client scope changes.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [publishApi])
+  }
+  // This component is remounted whenever the authenticated owner or client scope changes.
+  useEffect(loadRecovery, [publishApi]) // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => { setReceipt(null); setPublicationMessage('') }, [input.draft])
   useEffect(() => {
     generation.current++; setPage(null); setConfirmed(false)
@@ -72,9 +74,11 @@ function ExcelPreview({ recoveryOnly = false, gateEpoch, api, publishApi, review
     if (status.status === 'committed' && status.receipt) {
       storeRecovery(null, original.request_id); pendingRef.current = null; setPending(null); setReceipt(status.receipt); setStatusChecked(false)
       setPublicationMessage('The server confirmed the original request by its immutable receipt.')
+      if (inline) onRecoveryResult?.('The server confirmed the original request by its immutable receipt.')
     } else if (rejected.current) {
       storeRecovery(null, original.request_id); rejected.current = false; pendingRef.current = null; setPending(null); setStatusChecked(false); setPage(null); setConfirmed(false)
       setPublicationMessage('The server rejected this request and no receipt exists. Reload or re-review the saved draft before preparing a new publication.')
+      if (inline) onRecoveryResult?.('The server rejected this request and no receipt exists. Reload or re-review the saved draft before preparing a new publication.')
     } else {
       setStatusChecked(true)
       setPublicationMessage('No receipt was visible at this status snapshot. The original request may still complete. Retry keeps the same request ID and saved revision.')
@@ -113,6 +117,7 @@ function ExcelPreview({ recoveryOnly = false, gateEpoch, api, publishApi, review
       if (!alive.current) return
       storeRecovery(null, original.request_id); pendingRef.current = null; setPending(null); setReceipt(result)
       setPublicationMessage('The server confirmed publication by its immutable receipt.')
+      if (inline) onRecoveryResult?.('The server confirmed publication by its immutable receipt.')
     } catch (failure) {
       if (!alive.current) return
       setError(failure instanceof Error ? failure.message : 'The publication outcome could not be confirmed.')
@@ -149,6 +154,15 @@ function ExcelPreview({ recoveryOnly = false, gateEpoch, api, publishApi, review
       setError(failure instanceof CoachExcelBetaPreviewError ? failure.message : 'The Excel preview could not be completed. Try again.')
     } finally { busy.current = false; if (alive.current) setLoading(false) }
   }
+  if (inline) return <section className="ccd-toolbar-notice" aria-label="Publication recovery">
+    {recoveryError && <><p role="alert">{recoveryError}</p><button type="button" onClick={loadRecovery}>Retry recovery</button></>}
+    {error && <p role="alert">{error}</p>}
+    {pending && <div className="ccd-actions">
+      <p role="status">{publicationMessage || 'An earlier publication request needs a status check before any retry.'}</p>
+      <button disabled={publishing} onClick={() => void publish('status')}>Check Excel publication status</button>
+      {!recoveryOnly && <button disabled={publishing || !statusChecked} onClick={() => void publish('retry')}>Retry same Excel publication request</button>}
+    </div>}
+  </section>
   const summary = disabled || recoveryOnly ? null : page?.summary
   // Only a validated /2 preview may authorize a fresh publication.
   const authorized = Boolean(summary?.publication_authorized) && Boolean(summary?.publishable)

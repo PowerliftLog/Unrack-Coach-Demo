@@ -133,7 +133,7 @@ function runningCycleDetail(running: Running, progress: ReturnType<typeof runnin
   return [start, end, done].filter(Boolean).join(' · ')
 }
 
-export function CoachCycleStrip({ cycles, running, progress, today, queued, loading = false, selected, attempted, disabled, nowAction, onSelect }: {
+export function CoachCycleStrip({ cycles, running, progress, today, queued, loading = false, selected, attempted, disabled, nowAction, queuedAction, onSelect }: {
   cycles: ReturnType<typeof classifyCycles>
   running: Running | null
   progress?: ReturnType<typeof runningCycleProgress> | null
@@ -144,6 +144,7 @@ export function CoachCycleStrip({ cycles, running, progress, today, queued, load
   attempted?: CycleSelection
   disabled: boolean
   nowAction?: ReactNode
+  queuedAction?: ReactNode
   onSelect(selection: CycleSelection): void
 }) {
   const listId = useId()
@@ -207,7 +208,8 @@ export function CoachCycleStrip({ cycles, running, progress, today, queued, load
           disabled={disabled} onClick={() => { if (attempted || !matches(selection, selected)) onSelect(selection) }}>
           {label && <small>{label}</small>}<strong>{title}</strong>{detail && <span>{detail}</span>}
         </button>
-        return selection.kind === 'current' && nowAction ? <div key={key} className="cwr-now-card">{card}{nowAction}</div> : card
+        const action = selection.kind === 'current' ? nowAction : key === queuedId ? queuedAction : null
+        return action ? <div key={key} className={selection.kind === 'current' ? 'cwr-now-card' : 'ccb-queued-card'}>{card}{action}</div> : card
       })}
     </div>
   </nav>
