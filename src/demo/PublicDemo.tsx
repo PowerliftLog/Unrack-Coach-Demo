@@ -1,5 +1,6 @@
 import { useMemo, useState } from 'react'
 import ConnectedCoachApp from '../ConnectedCoachApp'
+import { useConfirm } from '../ConfirmDialog'
 import { createLocalApi } from '../review/local-api'
 import { seedModel } from '../review/local-model'
 import './public-demo.css'
@@ -9,6 +10,7 @@ const demoPrincipal = 'public-showcase-fictional-coach'
 
 const key = 'unrack-showcase-workspace-v1'
 export default function PublicDemo() {
+  const { confirm, confirmDialog } = useConfirm()
   const [generation, setGeneration] = useState(0)
   const [resetError, setResetError] = useState<string | null>(null)
   const recoveryEpoch = useMemo(() => getWorkoutRecoveryEpoch(demoPrincipal), [generation])
@@ -27,14 +29,21 @@ export default function PublicDemo() {
       return { api: null, persistent, error: 'Saved demo data could not be loaded. Reset the demo to restore the fictional workspace.' }
     }
   }, [generation])
-  function reset() {
-    if (!window.confirm('Reset the fictional athletes and discard your demo edits?')) return
+  async function reset() {
+    if (!(await confirm({
+      title: 'Reset the demo?',
+      body: 'This resets the fictional athletes and discards your demo edits.',
+      confirmLabel: 'Reset demo',
+      cancelLabel: 'Keep my edits',
+      destructive: true,
+    }))) return
     const cleared = revokeWorkoutRecovery(demoPrincipal)
     setResetError(cleared ? null : 'Device drafts could not be cleared. Retry Reset demo when browser storage is available.')
     try { localStorage.removeItem(key) } catch { /* Memory-only demo. */ }
     setGeneration(value => value + 1)
   }
   return <>
+    {confirmDialog}
     <aside className="public-demo-banner" aria-label="Interactive demo information">
       <div><strong>UNRACK Coach · Interactive demo</strong><p>Fictional athletes. Changes stay in this browser. Publication review only; no accounts, invitations or athlete sync.</p></div>
       <div className="public-demo-actions"><a href="https://github.com/PowerliftLog/Unrack-Coach-Demo" target="_blank" rel="noreferrer">View project</a><button type="button" onClick={reset}>Reset demo</button></div>

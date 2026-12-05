@@ -1,3 +1,4 @@
+import type { ReactNode } from 'react'
 import type { CoachCycleDraftSummary } from './lib/coach-cycle-draft-api'
 import type { CoachCycleRunningState } from './lib/coach-excel-next-cycle-api'
 import { cycleSendState, queuedDraftId, type Queued } from './lib/cycle-send-state'
@@ -131,7 +132,7 @@ function runningCycleDetail(running: Running, progress: ReturnType<typeof runnin
   return [start, end, done].filter(Boolean).join(' · ')
 }
 
-export function CoachCycleStrip({ cycles, running, progress, today, queued, loading = false, selected, attempted, disabled, onSelect }: {
+export function CoachCycleStrip({ cycles, running, progress, today, queued, loading = false, selected, attempted, disabled, nowAction, onSelect }: {
   cycles: ReturnType<typeof classifyCycles>
   running: Running | null
   progress?: ReturnType<typeof runningCycleProgress> | null
@@ -141,6 +142,7 @@ export function CoachCycleStrip({ cycles, running, progress, today, queued, load
   selected?: CycleSelection
   attempted?: CycleSelection
   disabled: boolean
+  nowAction?: ReactNode
   onSelect(selection: CycleSelection): void
 }) {
   if (loading) return <nav className="ccb-cycle-strip" aria-label="Cycles"><p className="ccb-cycle ccb-cycle-loading" role="status">Loading cycles…</p></nav>
@@ -178,11 +180,15 @@ export function CoachCycleStrip({ cycles, running, progress, today, queued, load
     && (selection.kind === 'new' || ('draftId' in target && selection.draftId === target.draftId))
 
   return <nav className="ccb-cycle-strip" aria-label="Cycles">
-    {cards.map(({ label, title, detail, selection }) => <button key={selection.kind === 'new' ? 'new' : selection.draftId}
-      type="button" className={selection.kind === 'new' ? 'ccb-cycle ccb-cycle-new' : 'ccb-cycle'}
-      aria-current={matches(selection, selected) ? 'true' : undefined}
-      disabled={disabled} onClick={() => { if (attempted || !matches(selection, selected)) onSelect(selection) }}>
-      {label && <small>{label}</small>}<strong>{title}</strong>{detail && <span>{detail}</span>}
-    </button>)}
+    {cards.map(({ label, title, detail, selection }) => {
+      const key = selection.kind === 'new' ? 'new' : selection.draftId
+      const card = <button key={key}
+        type="button" className={selection.kind === 'new' ? 'ccb-cycle ccb-cycle-new' : 'ccb-cycle'}
+        aria-current={matches(selection, selected) ? 'true' : undefined}
+        disabled={disabled} onClick={() => { if (attempted || !matches(selection, selected)) onSelect(selection) }}>
+        {label && <small>{label}</small>}<strong>{title}</strong>{detail && <span>{detail}</span>}
+      </button>
+      return selection.kind === 'current' && nowAction ? <div key={key} className="cwr-now-card">{card}{nowAction}</div> : card
+    })}
   </nav>
 }

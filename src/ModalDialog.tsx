@@ -60,10 +60,15 @@ export function ModalDialog({ className, label, labelledBy, describedBy, onEscap
       if (event.clientX < left || event.clientX > right || event.clientY < top || event.clientY > bottom) onBackdropClick()
     })}
     // Escape reaching the dialog without a keydown inside it (focus on the dialog itself).
-    onCancel={event => { event.preventDefault(); onEscape?.() }}
+    onCancel={event => {
+      if (event.target !== event.currentTarget) return
+      event.preventDefault()
+      onEscape?.()
+    }}
     // Chrome can still close a modal whose cancel was prevented; reopen it while it is mounted.
-    onClose={() => { if (ref.current?.isConnected) openModal(ref.current) }}
+    onClose={event => { if (event.target === event.currentTarget && ref.current?.isConnected) openModal(ref.current) }}
     onKeyDown={event => {
+      if (event.target instanceof Element && event.target.closest('dialog') !== event.currentTarget) return
       if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); onEscape?.() }
       else trapDialogTab(event)
     }}>{children}</dialog>

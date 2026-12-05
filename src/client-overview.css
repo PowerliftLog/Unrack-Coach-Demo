@@ -33,3 +33,5 @@
 .client-hub .athlete-schedule-panel :is(input,h4,label){font-family:var(--hub-sans);font-weight:500}
 
 .hub-program-status{display:inline-block;border:1px solid var(--border-strong);border-radius:20px;padding:4px 8px;margin-left:8px;font:10px ui-monospace,SFMono-Regular,monospace;color:var(--text-muted)}
+
+.hub-session.hub-reset-row { cursor: default; }

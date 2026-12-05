@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
+import { useConfirm } from './ConfirmDialog'
 import { CoachCycleCommitV2Error, type createCoachCycleCommitV2Api, type CoachCycleCommitV2Receipt } from './lib/coach-cycle-commit-v2-api'
 import { openBrowserCoachCyclePendingV2, type CoachCyclePendingV2, type CoachCyclePendingV2Controller, type CoachCyclePendingV2Scope } from './lib/coach-cycle-pending-v2'
 import type { CoachCyclePreviewV2Summary } from './lib/coach-cycle-preview-v2-api'
@@ -12,6 +13,7 @@ type Props = {
 }
 /** The controller owns durable intent; React state is only a display of it. */
 export default function CoachCycleV2Publish({ api, scope, review, disabled, openPending = openBrowserCoachCyclePendingV2, onPendingStored, onReviewInvalidated, onAccessEnded }: Props) {
+  const { confirm, confirmDialog } = useConfirm()
   const [controller, setController] = useState<CoachCyclePendingV2Controller | null>(null)
   const [pending, setPending] = useState<CoachCyclePendingV2 | null>(null)
   const [confirmed, setConfirmed] = useState(false)
@@ -88,13 +90,21 @@ export default function CoachCycleV2Publish({ api, scope, review, disabled, open
       }
     } finally { inFlight.current = false; if (alive.current) setBusy(false) }
   }
-  function discard() {
+  async function discard() {
     if (!controller || !pending || inFlight.current) return
-    if (!window.confirm('Discard this browser recovery record? This does not cancel publication: the original request may still complete. Check historical status first. A later request would be separate.')) return
+    if (!(await confirm({
+      title: 'Discard the recovery record?',
+      body: "This doesn't cancel the send. The original request may still finish, so check its status first. A later request would be separate.",
+      confirmLabel: 'Discard record',
+      cancelLabel: 'Keep record',
+      destructive: true,
+    }))) return
+    if (!alive.current || inFlight.current) return
     try { controller.discard(scope, pending.input.request_id); setPending(null); setStatusChecked(false); setConfirmed(false); onReviewInvalidated(); setMessage('Browser recovery discarded explicitly. No server publication was cancelled. Load and review the saved cycle again before preparing another request.') }
     catch (cause) { setError(cause instanceof Error ? cause.message : 'Recovery could not be discarded.') }
   }
   return <section aria-label="Cycle publication and recovery">
+    {confirmDialog}
     {review && <label><input type="checkbox" checked={confirmed} disabled={busy || disabled || !authorized || !!pending || !!receipt} onChange={event => setConfirmed(event.target.checked)} /> I reviewed the full cycle, including every week, exercise, load, instruction and explicit skip.</label>}
     <button disabled={!controller || busy || disabled || !authorized || !confirmed || !!pending || !!receipt} onClick={() => void run('publish')}>Publish reviewed cycle</button>
     {!authorized && <p>Publication is closed until the saved review has database authorization for this pilot.</p>}

@@ -1,0 +1,102 @@
+.cwr-now-card { position: relative; width: 260px; max-width: 100%; align-self: flex-start; }
+.cwr-now-card > .ccb-cycle { width: 100%; max-width: none; border-radius: 6px 6px 0 0; }
+.cwr-control { position: relative; }
+.cwr-control .cwr-trigger {
+  width: 100%;
+  min-height: 30px;
+  padding: 5px 12px;
+  border-color: var(--border-strong);
+  border-top: 0;
+  border-radius: 0 0 6px 6px;
+  background: var(--surface-subtle);
+  color: var(--accent);
+  text-align: left;
+  font-size: 12px;
+  font-weight: 600;
+}
+.cwr-menu {
+  position: absolute;
+  z-index: 30;
+  top: calc(100% + 5px);
+  left: 0;
+  width: min(236px, 100%);
+  padding: 4px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--surface);
+  box-shadow: 0 2px 6px #0002;
+}
+.cwr-menu button {
+  display: grid;
+  gap: 3px;
+  width: 100%;
+  padding: 8px 10px;
+  border-color: transparent;
+  text-align: left;
+}
+.cwr-menu button:is(:hover, :focus-visible) { background: var(--surface-subtle); }
+.cwr-menu span { color: var(--text-muted); font-size: 12px; }
+
+.dialog.cwr-dialog {
+  position: fixed;
+  inset: 0;
+  margin: auto;
+  width: min(520px, calc(100vw - 32px));
+  max-height: min(90dvh, calc(100dvh - 32px));
+  box-sizing: border-box;
+  overflow: auto;
+  padding: 24px;
+  border: 0;
+}
+.cwr-dialog::backdrop { background: #000a; }
+.cwr-dialog h2 { font: 600 23px/1.2 system-ui, sans-serif; letter-spacing: -.025em; margin: 0 0 16px; }
+.cwr-dialog p { font-size: 13px; margin: 12px 0 0; }
+.cwr-dialog > p.workspace-error { color: var(--red); }
+.cwr-dialog fieldset { margin: 0 0 15px; padding: 0; border: 0; min-width: 0; }
+.cwr-dialog legend { padding: 0; margin: 0 0 6px; font-size: 13px; font-weight: 600; }
+.cwr-day-picker h3 {
+  margin: 0;
+  padding: 7px 10px;
+  background: var(--surface-subtle);
+  color: var(--text-muted);
+  font-size: 11px;
+  font-weight: 600;
+}
+.cwr-day-picker > div { border: 1px solid var(--border); border-radius: 6px; overflow: hidden; }
+.cwr-day-picker > div + div { margin-top: 8px; }
+.cwr-dialog .cwr-day-picker label {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0;
+  padding: 7px 10px;
+  border-top: 1px solid var(--border);
+  font-size: 12px;
+  font-weight: 400;
+  cursor: pointer;
+}
+.cwr-day-picker label:has(:checked:not(:disabled)) { background: var(--accent-soft); }
+.cwr-day-picker label:has(:disabled) { color: var(--text-muted); cursor: default; }
+.cwr-day-picker input { accent-color: var(--accent); margin: 0; }
+.cwr-week-picker > div { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 4px; }
+.cwr-dialog .cwr-week-picker label { display: grid; position: relative; margin: 0; }
+.cwr-week-picker input { position: absolute; opacity: 0; }
+.cwr-week-picker span {
+  display: grid;
+  align-content: center;
+  min-height: 44px;
+  padding: 4px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  text-align: center;
+  font-size: 13px;
+  cursor: pointer;
+}
+.cwr-week-picker :checked + span { border-color: var(--accent); background: var(--accent-soft); }
+.cwr-week-picker :focus-visible + span { outline: 2px solid var(--accent); outline-offset: 2px; }
+.cwr-week-picker :disabled + span { color: var(--text-muted); background: var(--surface-subtle); cursor: default; }
+.cwr-week-picker small { font-weight: 400; }
+
+@media (max-width: 760px) {
+  .cwr-control .cwr-trigger { min-height: 44px; }
+}

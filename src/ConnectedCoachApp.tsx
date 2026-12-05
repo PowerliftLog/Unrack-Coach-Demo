@@ -1,3 +1,4 @@
+import type { CoachWorkoutResetApi } from './lib/coach-workout-reset-api'
 import type { CoachBuilderNavigation, CoachExcelBetaReview } from './CoachCycleDraftWorkspace'
 import type { createCoachExcelPublishApi } from './lib/coach-excel-publish-api'
 import type { createCoachExcelPreviewApi } from './lib/coach-excel-preview-api'
@@ -36,6 +37,7 @@ import type { AthleteProfileInputV1, PercentageProgrammingApi, ExerciseOptionV1,
 import { CoachApiError, type ApplyBuilderCopyV1Result, type ApplyBuilderCopyV2Result, type ApplyBuilderProgressionV1Result, type ApplyBuilderProgressionV2Input, type ApplyWorkoutTemplateV1Input, type ApplyWorkoutTemplateV4Input, type ConnectedCoachApiV3 as ConnectedCoachApi, type ConnectedCoachApiV4, type CoachAssignmentDayV4, type CoachAssignmentDayV5, type CoachProgramCalendar, type CoachAssignmentDetailV4, type CoachAssignmentDetailV5, type CoachAssignmentWeekSummaryV4, type CoachAssignmentWeekSummaryV5, type CoachBuilderOperationResult, type CoachDashboardAssignmentItemV2, type CoachDashboardAssignmentsPageV1, type CoachDashboardAssignmentsPageV2, type CoachDashboardRosterPageV1, type CoachDashboardRosterPageV2, type CoachNavigationAssignmentsCursor, type CoachNavigationAssignmentsReadToken, type CoachNavigationGymsCursor, type CoachNavigationGymsReadToken, type CoachNavigationRosterCursor, type CoachNavigationRosterReadToken, type CoachReadinessIssueV1, type CoachRepsV3, type CopyDestination, type Phase55AssignmentLifecycleApi, type Phase55DashboardReadsApi, type Phase55WorkoutTemplateLibraryApi, type Phase5CorrectionApi, type Phase6ProgramArchiveApi, type Phase9ActivityApi, type CoachRecentActivityPageV1, type CoachRecentActivityItemV1, type PreviewBuilderCopyV1Input, type PreviewBuilderCopyV1Result, type PreviewBuilderCopyV2Input, type PreviewBuilderCopyV2Result, type PreviewBuilderProgressionV1Input, type PreviewBuilderProgressionV1Result, type PreviewBuilderProgressionV2Input, type PreviewBuilderProgressionV2Result, type ProgressionScope, type ProgressionTransform, type ProgressionV2AfterValue, type ProgressionV2Override, type ProgressionV2Rule, type ProgressionV2Scope, type ProgressionValue, type SetCoachProgramReadinessV1Result, type CoachProgramDayV3, type CoachProgramDayV5, type CoachSetGroupV3, type CoachSetGroupV5, type CoachWorkspaceV3 as CoachWorkspace, type SaveCoachProgramDayV2, type SaveCoachProgramDayV3, type SaveCoachIndividualSet, type SaveCoachIndividualSetV3, type SaveCoachProgramDayV2Result } from './lib/coach-api'
 import { phase55CapabilityMode } from './lib/config'
 import { ModalDialog } from './ModalDialog'
+import { useConfirm } from './ConfirmDialog'
 import { ThemeToggle } from './App'
 import type { Theme } from './lib/theme'
 import QRCode from 'qrcode'
@@ -43,7 +45,7 @@ import { PwaPairingApiError, type AthleteConnectionStatus, type PwaPairingCoachA
 import { buildProgramExportSheets, downloadProgramXlsx, type ExportDay } from './lib/program-xlsx'
 import './rich-day-compact.css'
 
-type Props = CyclePreviewV2Props & { api: ConnectedCoachApi & Partial<ConnectedCoachApiV4> & Partial<Phase5CorrectionApi> & Partial<Phase55DashboardReadsApi> & Partial<Phase55AssignmentLifecycleApi> & Partial<Phase55WorkoutTemplateLibraryApi> & Partial<Phase6ProgramArchiveApi> & Partial<Phase9ActivityApi> & Partial<PwaPairingCoachApi> & Partial<OwnerOnboardingApi> & Partial<October18CoachApi>; cycleExcelPublishApi?: ReturnType<typeof createCoachExcelPublishApi> | null; cycleExcelPreviewApi?: ReturnType<typeof createCoachExcelPreviewApi> | null; cyclePublishPreviewApi?: Pick<ReturnType<typeof createCoachCyclePublishApi>, 'preview'> | null; cycleTemplateApi?: ReturnType<typeof createCoachCycleTemplateApi> | null; cycleDraftApi?: ReturnType<typeof createCoachCycleDraftApi> | null; coachDisplayName?: string; onCoachNameSaved?(value: string): void; onSignOut(): void; theme?: Theme; onToggleTheme?: () => void; enablePhase5Corrections?: boolean; enablePhase55DashboardReads?: boolean; enablePhase55AssignmentLifecycle?: boolean; enablePhase55TemplateLibrary?: boolean; enablePhase6ProgramArchive?: boolean; enablePwaPairing?: boolean }
+type Props = CyclePreviewV2Props & { api: ConnectedCoachApi & Partial<ConnectedCoachApiV4> & Partial<Phase5CorrectionApi> & Partial<Phase55DashboardReadsApi> & Partial<Phase55AssignmentLifecycleApi> & Partial<Phase55WorkoutTemplateLibraryApi> & Partial<Phase6ProgramArchiveApi> & Partial<Phase9ActivityApi> & Partial<PwaPairingCoachApi> & Partial<OwnerOnboardingApi> & Partial<October18CoachApi & CoachWorkoutResetApi>; cycleExcelPublishApi?: ReturnType<typeof createCoachExcelPublishApi> | null; cycleExcelPreviewApi?: ReturnType<typeof createCoachExcelPreviewApi> | null; cyclePublishPreviewApi?: Pick<ReturnType<typeof createCoachCyclePublishApi>, 'preview'> | null; cycleTemplateApi?: ReturnType<typeof createCoachCycleTemplateApi> | null; cycleDraftApi?: ReturnType<typeof createCoachCycleDraftApi> | null; coachDisplayName?: string; onCoachNameSaved?(value: string): void; onSignOut(): void; theme?: Theme; onToggleTheme?: () => void; enablePhase5Corrections?: boolean; enablePhase55DashboardReads?: boolean; enablePhase55AssignmentLifecycle?: boolean; enablePhase55TemplateLibrary?: boolean; enablePhase6ProgramArchive?: boolean; enablePwaPairing?: boolean }
 // The spreadsheet engine is excluded from default-off production builds.
 const CoachCycleDraftWorkspace = import.meta.env.VITE_COACH_CYCLE_DRAFTS_ENABLED === 'enabled'
   ? lazy(() => import('./CoachCycleDraftWorkspace')) : null
@@ -143,7 +145,7 @@ function Phase55CapabilityUnavailable({ onSignOut, onRetry }: { onSignOut(): voi
   return <main className="connected-app approved-home phase55-unavailable"><section className="signin-panel" role="status"><p className="eyebrow">WORKSPACE UPDATE</p><h1>Calendar update unavailable</h1><p>Your coach workspace is updating. Please retry shortly; program changes are unavailable until the calendar update is complete.</p>{onRetry && <button className="button outline" onClick={onRetry}>Retry</button>}<button className="text-button" onClick={onSignOut}>Sign out</button></section></main>
 }
 
-function Phase55Dashboard({ cycleExcelBetaReview, cycleGeneralV4Api, cycleGeneralV4PublicationApi, cycleGeneralV5PublicationApi, coachDisplayName, onCoachNameSaved, api, cycleDraftApi, cycleTemplateApi, cycleExcelPublishApi, cycleExcelPreviewApi, cyclePublishPreviewApi, cycleCommitV2Api, cyclePreviewV2Api, cyclePreviewV2AdmissionVersion, cycleOwnerSubject, dashboardApi, lifecycleApi, programArchiveApi, activityApi, pairingApi, correctionsApi, phase54Api, onSignOut }: CyclePreviewV2Props & { coachDisplayName?: string; onCoachNameSaved?(value: string): void; api: ConnectedCoachApiV4 & Partial<PercentageProgrammingApi & CoachOverviewApi & OwnerOnboardingApi & October18CoachApi>; cycleExcelPublishApi: ReturnType<typeof createCoachExcelPublishApi> | null; cycleExcelPreviewApi: ReturnType<typeof createCoachExcelPreviewApi> | null; cyclePublishPreviewApi: Pick<ReturnType<typeof createCoachCyclePublishApi>, 'preview'> | null; cycleTemplateApi: ReturnType<typeof createCoachCycleTemplateApi> | null; cycleDraftApi: ReturnType<typeof createCoachCycleDraftApi> | null; dashboardApi: Phase55DashboardReadsApi; lifecycleApi: Phase55AssignmentLifecycleApi; programArchiveApi: Phase6ProgramArchiveApi | null; activityApi: Phase9ActivityApi | null; pairingApi: PwaPairingCoachApi | null; correctionsApi: Phase5CorrectionApi | null; phase54Api: Phase5CorrectionApi | null; onSignOut(): void }) {
+function Phase55Dashboard({ cycleExcelBetaReview, cycleGeneralV4Api, cycleGeneralV4PublicationApi, cycleGeneralV5PublicationApi, coachDisplayName, onCoachNameSaved, api, cycleDraftApi, cycleTemplateApi, cycleExcelPublishApi, cycleExcelPreviewApi, cyclePublishPreviewApi, cycleCommitV2Api, cyclePreviewV2Api, cyclePreviewV2AdmissionVersion, cycleOwnerSubject, dashboardApi, lifecycleApi, programArchiveApi, activityApi, pairingApi, correctionsApi, phase54Api, onSignOut }: CyclePreviewV2Props & { coachDisplayName?: string; onCoachNameSaved?(value: string): void; api: ConnectedCoachApiV4 & Partial<PercentageProgrammingApi & CoachOverviewApi & OwnerOnboardingApi & October18CoachApi & CoachWorkoutResetApi>; cycleExcelPublishApi: ReturnType<typeof createCoachExcelPublishApi> | null; cycleExcelPreviewApi: ReturnType<typeof createCoachExcelPreviewApi> | null; cyclePublishPreviewApi: Pick<ReturnType<typeof createCoachCyclePublishApi>, 'preview'> | null; cycleTemplateApi: ReturnType<typeof createCoachCycleTemplateApi> | null; cycleDraftApi: ReturnType<typeof createCoachCycleDraftApi> | null; dashboardApi: Phase55DashboardReadsApi; lifecycleApi: Phase55AssignmentLifecycleApi; programArchiveApi: Phase6ProgramArchiveApi | null; activityApi: Phase9ActivityApi | null; pairingApi: PwaPairingCoachApi | null; correctionsApi: Phase5CorrectionApi | null; phase54Api: Phase5CorrectionApi | null; onSignOut(): void }) {
   type RosterPage = CoachDashboardRosterPageV1 | CoachDashboardRosterPageV2 | CoachDashboardRosterPageV4
   const twoScreen = import.meta.env.VITE_COACH_TWO_SCREEN === 'enabled'
   const [rosterV4Unavailable, setRosterV4Unavailable] = useState(false)
@@ -200,6 +202,8 @@ function Phase55Dashboard({ cycleExcelBetaReview, cycleGeneralV4Api, cycleGenera
     return () => { live = false }
   }, [activityApi, gym, reportRevision, twoScreen])
   const [profileFor, setProfileFor] = useState<{ athleteId: string; athleteName: string; initialTab?: AthleteProfileTab; reportId?: string } | null>(null)
+  const { confirm, confirmDialog } = useConfirm()
+  const { confirm: confirmSettings, confirmDialog: settingsConfirmation } = useConfirm()
   const [settingsOpen, setSettingsOpen] = useState(false)
   const [settingsBusy, setSettingsBusy] = useState(false)
   const [settingsDirty, setSettingsDirty] = useState(false)
@@ -216,12 +220,28 @@ function Phase55Dashboard({ cycleExcelBetaReview, cycleGeneralV4Api, cycleGenera
   const [shellRoute, setShellRoute, withShellLeaveGuard] = useCoachShellRoute(twoScreen, leaveShellScreen)
   const onOverviewDirty = useCallback((value: boolean) => { overviewDirty.current = value }, [])
 
-  function confirmDiscardNotes() {
-    return !overviewDirty.current || window.confirm('Discard unsaved coach notes?')
+  function confirmDiscardNotes(): true | (() => Promise<boolean>) {
+    if (!overviewDirty.current) return true
+    return () => confirm({
+      title: 'Discard unsaved notes?',
+      body: "Your coach notes for this athlete aren't saved yet.",
+      confirmLabel: 'Discard notes',
+      cancelLabel: 'Keep editing',
+      destructive: true,
+    })
   }
 
   function leaveShellScreen() {
-    if (!confirmDiscardNotes()) return false
+    const discardNotes = confirmDiscardNotes()
+    if (discardNotes === true) return leaveBuilder()
+    return async () => {
+      if (!(await discardNotes())) return false
+      const decision = leaveBuilder()
+      return typeof decision === 'function' ? decision() : decision
+    }
+  }
+
+  function leaveBuilder() {
     const builder = shellBuilder.current
     if (builder && !builder.canLeave()) {
       return () => builder.requestLeave().then(allowed => allowed && finishLeavingShellScreen())
@@ -394,8 +414,14 @@ function Phase55Dashboard({ cycleExcelBetaReview, cycleGeneralV4Api, cycleGenera
     }
   }
   const openCycleBuilder = (client: NonNullable<typeof overviewClient>, active = false) => navigateWorkspace(() => setCycleDraftFor(cycleTarget(client, active)))
-  const navigateWorkspace = (action:()=>void) => { if (opening) { workspaceNavigation.current?.(action); return } if (overviewDirty.current && !window.confirm('Discard unsaved coach notes?')) return; overviewDirty.current=false; action() }
-  const clientShell = (content:ReactNode) => { const activeId=opening?.athlete ?? overviewClient?.athlete_id; const clientItems=[...(needs?.items??[]),...(current?.items??[])].filter((item,index,items)=>items.findIndex(candidate=>candidate.athlete_id===item.athlete_id)===index); return <div className="approved-live"><aside className="approved-client-rail" aria-label="Clients"><div className="brand">UNRACK <small>COACH</small></div><button className="text-button" onClick={()=>navigateWorkspace(()=>{setOpening(null);setOverviewFor(null)})}>← All clients</button><input aria-label="Search clients" placeholder="Search clients" value={workspaceSearch} onChange={event=>setWorkspaceSearch(event.target.value)}/><nav>{clientItems.filter(item=>item.roster_name.toLowerCase().includes(workspaceSearch.toLowerCase())).map(item=><button key={item.athlete_id} aria-current={activeId===item.athlete_id?'page':undefined} onClick={()=>navigateWorkspace(()=>{setOpening(null);setOverviewFor(item);setOverviewActivity(null)})}>{item.roster_name}</button>)}</nav>{(needs?.has_more||current?.has_more)&&<button className="text-button" onClick={()=>navigateWorkspace(()=>{setOpening(null);setOverviewFor(null)})}>Browse all clients →</button>}<button className="text-button" onClick={()=>navigateWorkspace(onSignOut)}>Sign out</button></aside><section className="approved-client-main"><div id="client-screen-panel" role="tabpanel" aria-label="Client overview">{content}</div></section></div> }
+  const navigateWorkspace = async (action: () => void) => {
+    if (opening) { workspaceNavigation.current?.(action); return }
+    const discardNotes = confirmDiscardNotes()
+    if (discardNotes !== true && !(await discardNotes())) return
+    overviewDirty.current = false
+    action()
+  }
+  const clientShell = (content:ReactNode) => { const activeId=opening?.athlete ?? overviewClient?.athlete_id; const clientItems=[...(needs?.items??[]),...(current?.items??[])].filter((item,index,items)=>items.findIndex(candidate=>candidate.athlete_id===item.athlete_id)===index); return <div className="approved-live">{confirmDialog}<aside className="approved-client-rail" aria-label="Clients"><div className="brand">UNRACK <small>COACH</small></div><button className="text-button" onClick={()=>navigateWorkspace(()=>{setOpening(null);setOverviewFor(null)})}>← All clients</button><input aria-label="Search clients" placeholder="Search clients" value={workspaceSearch} onChange={event=>setWorkspaceSearch(event.target.value)}/><nav>{clientItems.filter(item=>item.roster_name.toLowerCase().includes(workspaceSearch.toLowerCase())).map(item=><button key={item.athlete_id} aria-current={activeId===item.athlete_id?'page':undefined} onClick={()=>navigateWorkspace(()=>{setOpening(null);setOverviewFor(item);setOverviewActivity(null)})}>{item.roster_name}</button>)}</nav>{(needs?.has_more||current?.has_more)&&<button className="text-button" onClick={()=>navigateWorkspace(()=>{setOpening(null);setOverviewFor(null)})}>Browse all clients →</button>}<button className="text-button" onClick={()=>navigateWorkspace(onSignOut)}>Sign out</button></aside><section className="approved-client-main"><div id="client-screen-panel" role="tabpanel" aria-label="Client overview">{content}</div></section></div> }
   const today = localToday()
   const renderCycleBuilder = (target: NonNullable<typeof cycleDraftFor>, onBack: () => void, inShell = false) => {
     if (!inShell && gym && cycleGeneralV4Api && cycleOwnerSubject && CoachCycleGeneralV4Workspace) {
@@ -408,6 +434,9 @@ function Phase55Dashboard({ cycleExcelBetaReview, cycleGeneralV4Api, cycleGenera
     if (gym && cycleDraftApi && CoachCycleDraftWorkspace) {
       return <Suspense fallback={<p role="status">Opening cycle drafts…</p>}>
         <CoachCycleDraftWorkspace excelBetaReview={cycleExcelBetaReview} api={cycleDraftApi}
+          workoutResetApi={inShell && api.previewWorkoutReset && api.resetWorkout && api.getCoachAthleteCalendarV1 ? {
+            previewWorkoutReset: api.previewWorkoutReset, resetWorkout: api.resetWorkout, getCoachAthleteCalendarV1: api.getCoachAthleteCalendarV1,
+          } : undefined}
           excelPublishApi={cycleExcelPublishApi} excelPreviewApi={cycleExcelPreviewApi} templateApi={cycleTemplateApi}
           publishPreviewApi={cyclePublishPreviewApi} commitV2Api={cycleCommitV2Api} previewV2Api={cyclePreviewV2Api}
           previewV2AdmissionVersion={cyclePreviewV2AdmissionVersion} ownerSubject={cycleOwnerSubject}
@@ -512,7 +541,23 @@ function Phase55Dashboard({ cycleExcelBetaReview, cycleGeneralV4Api, cycleGenera
       {gyms.length === 0 && !gymsMore ? <p className="phase4-workspace-name">{gymToken ? 'No accessible workspaces' : 'Loading workspaces…'}</p> : gyms.length === 1 && !gymsMore ? <p className="phase4-workspace-name"><span>Workspace</span><strong>{gyms[0].gym_name}</strong></p> : <label className="phase4-scope-picker">Gym<select aria-label="Select gym" value={gym ?? ''} onChange={event => changeWorkspace(event.target.value)}>{gyms.map(item => <option key={item.gym_id} value={item.gym_id}>{item.gym_name}</option>)}</select></label>}
       {gymsMore && <button className="text-button" onClick={() => void loadGyms(true)}>Load more gyms</button>}
   </>
-  const settingsDialog = settingsOpen && gym && <Modal label="Workspace settings" busy={settingsBusy} onClose={() => { if (!settingsDirty || window.confirm('Discard unsaved workspace details?')) { setSettingsOpen(false); setSettingsDirty(false) } }}><WorkspaceSettings api={api as typeof api & OwnerOnboardingApi} gym={gym} onBusyChange={setSettingsBusy} onDirtyChange={setSettingsDirty} onSaved={value => { onCoachNameSaved?.(value.coach.display_name); setGyms(current => current.map(item => item.gym_id === value.workspace.id ? { ...item, gym_name: value.workspace.name } : item)); void loadGyms(false, gym) }} /><div className="dialog-actions"><button className="button outline" disabled={settingsBusy} onClick={() => { if (!settingsDirty || window.confirm('Discard unsaved workspace details?')) { setSettingsOpen(false); setSettingsDirty(false) } }}>Close settings</button></div></Modal>
+  async function closeSettings() {
+    if (settingsBusy) return
+    if (settingsDirty && !(await confirmSettings({
+      title: 'Discard workspace changes?',
+      body: "Your changes to the workspace details aren't saved yet.",
+      confirmLabel: 'Discard changes',
+      cancelLabel: 'Keep editing',
+      destructive: true,
+    }))) return
+    setSettingsOpen(false)
+    setSettingsDirty(false)
+  }
+  const settingsDialog = settingsOpen && gym && <Modal label="Workspace settings" busy={settingsBusy} onClose={closeSettings}>
+    <WorkspaceSettings api={api as typeof api & OwnerOnboardingApi} gym={gym} onBusyChange={setSettingsBusy} onDirtyChange={setSettingsDirty} onSaved={value => { onCoachNameSaved?.(value.coach.display_name); setGyms(current => current.map(item => item.gym_id === value.workspace.id ? { ...item, gym_name: value.workspace.name } : item)); void loadGyms(false, gym) }} />
+    <div className="dialog-actions"><button className="button outline" disabled={settingsBusy} onClick={closeSettings}>Close settings</button></div>
+    {settingsConfirmation}
+  </Modal>
   const dashboardDialogs = <>
       {pairingFor && pairingApi && <AthletePairingDialog api={pairingApi} athleteId={pairingFor.athleteId} athleteName={pairingFor.athleteName} onClose={() => setPairingFor(null)} />}
       {!twoScreen && profileFor && gym && <AthleteProfileDialog api={api} gymId={gym} athleteId={profileFor.athleteId} athleteName={profileFor.athleteName} initialReportId={profileFor.reportId} onReportReviewed={() => setReportRevision(value => value + 1)} initialTab={profileFor.initialTab} canEditPresets={selectedGym?.role === 'owner' || selectedGym?.role === 'admin'} onClose={() => setProfileFor(null)} onSaved={async () => { setProfileFor(null); await refreshDashboardGroups() }} onCycleClosed={refreshDashboardGroups} />}
@@ -563,6 +608,7 @@ function Phase55Dashboard({ cycleExcelBetaReview, cycleGeneralV4Api, cycleGenera
       onAdd={canManageAthletes ? () => setAddingAthlete(true) : undefined}
       onRemoved={canManageAthletes ? () => setRemoval({ client: null }) : undefined}
       onSignOut={() => withShellLeaveGuard(onSignOut)}>
+      {confirmDialog}
       {settingsDialog}
       {dashboardDialogs}
       {erasureNotice && erasureNotice.gym === gym && <p className="workspace-notice" role="status">{erasureNotice.text}</p>}
@@ -576,11 +622,14 @@ function Phase55Dashboard({ cycleExcelBetaReview, cycleGeneralV4Api, cycleGenera
             programLine={programLine} nextProgramLine={nextProgramLine} profileOpen={profileOpen}
             onProfile={() => setProfileFor(profileOpen ? null : profile)}
             onConnect={pairingApi ? () => setPairingFor(profile) : undefined}
-            onRemove={canManageAthletes ? () => {
-              if (confirmDiscardNotes()) setRemoval({ client: { athlete: selectedAthlete.item.athlete_id, name: selectedAthlete.item.roster_name } })
+            onRemove={canManageAthletes ? async () => {
+              const discardNotes = confirmDiscardNotes()
+              if (discardNotes !== true && !(await discardNotes())) return
+              setRemoval({ client: { athlete: selectedAthlete.item.athlete_id, name: selectedAthlete.item.roster_name } })
             } : undefined}
-            onErase={canManageAthletes && api.eraseCoachAthleteV1 ? () => {
-              if (!confirmDiscardNotes()) return
+            onErase={canManageAthletes && api.eraseCoachAthleteV1 ? async () => {
+              const discardNotes = confirmDiscardNotes()
+              if (discardNotes !== true && !(await discardNotes())) return
               setErasureNotice(null)
               setErasure({ gym, athlete: selectedAthlete.item.athlete_id, name: selectedAthlete.item.roster_name })
             } : undefined} />}
@@ -657,6 +706,7 @@ const pairingStateLabel: Record<AthleteConnectionStatus['state'], string> = {
 }
 
 export function AthletePairingDialog({ api, athleteId, athleteName, onClose }: { api: PwaPairingCoachApi; athleteId: string; athleteName: string; onClose(): void }) {
+  const { confirm, confirmDialog } = useConfirm()
   const [status, setStatus] = useState<AthleteConnectionStatus | null>(null)
   const [invite, setInvite] = useState<{ url: string; expiresAt: string; qr: string } | null>(null)
   const [busy, setBusy] = useState(false)
@@ -666,16 +716,31 @@ export function AthletePairingDialog({ api, athleteId, athleteName, onClose }: {
   const load = async () => { setMessage(null); try { setStatus(await api.getAthleteConnectionStatus(athleteId)); return true } catch { setMessage('Connection status is unavailable. Try again.'); return false } }
   useEffect(() => { void load() }, [athleteId])
   const mutate = async (action: 'issue' | 'revoke-invite' | 'revoke-device') => {
+    if (busy) return
     const replacing = action === 'issue' && !!status && ['paired', 'waiting_for_download', 'partially_downloaded', 'downloaded', 'opened'].includes(status.state)
-    const confirmed = action === 'issue'
-      ? !replacing || window.confirm(`Create a link for ${athleteName}'s new phone? Connecting with this link disconnects the previous phone. Send it only to ${athleteName}.`)
-      : window.confirm(action === 'revoke-invite' ? `Cancel ${athleteName}'s unused connection link?` : `Disconnect ${athleteName}'s current phone?`)
-    if (!confirmed) return
+    if (replacing && !(await confirm({
+      title: `Create a link for ${athleteName}'s new phone?`,
+      body: `Connecting with this link disconnects the previous phone. Send it only to ${athleteName}.`,
+      confirmLabel: 'Create link',
+      cancelLabel: 'Cancel',
+    }))) return
+    if (action === 'revoke-invite' && !(await confirm({
+      title: `Cancel ${athleteName}'s connection link?`,
+      body: "The link hasn't been used yet. It will stop working.",
+      confirmLabel: 'Cancel link',
+      cancelLabel: 'Keep link',
+      destructive: true,
+    }))) return
+    if (action === 'revoke-device' && !(await confirm({
+      title: `Disconnect ${athleteName}'s current phone?`,
+      confirmLabel: 'Disconnect phone',
+      cancelLabel: 'Keep connected',
+      destructive: true,
+    }))) return
     setBusy(true); setMessage(null); setNotice(false)
     try {
       if (action === 'issue') {
-        const replacement = !!status && ['paired', 'waiting_for_download', 'partially_downloaded', 'downloaded', 'opened'].includes(status.state)
-        const result = await api.issueAthleteInvite(athleteId, replacement)
+        const result = await api.issueAthleteInvite(athleteId, replacing)
         const qr = await QRCode.toDataURL(result.invite_url, { errorCorrectionLevel: 'M', margin: 2, width: 320 })
         setInvite({ url: result.invite_url, expiresAt: result.expires_at, qr })
       } else if (action === 'revoke-invite') { await api.revokeAthleteInvite(athleteId); setInvite(null) }
@@ -714,7 +779,7 @@ export function AthletePairingDialog({ api, athleteId, athleteName, onClose }: {
     {invite && <section className="phase9-invite-once" aria-label="One-time invite"><p><strong>Copy or share this now.</strong> This link will not be shown again.</p><img src={invite.qr} alt="QR code for athlete invitation" /><label>Invitation link<input ref={input} readOnly value={invite.url} onFocus={event => event.currentTarget.select()} /></label><small>Expires {new Date(invite.expiresAt).toLocaleString()}.</small><p>Send the setup message first, then send the invitation link in a separate message.</p><div className="dialog-actions"><button className="button outline" disabled={busy} onClick={() => void copySetupMessage()}>Copy setup message</button><button className="button outline" disabled={busy} onClick={() => void copy()}>Copy link</button><button className="button primary" onClick={() => void share()}>Share</button></div></section>}
     {message && <p role="status" className={notice ? 'workspace-notice' : 'workspace-error'}>{message}</p>}
     <div className="dialog-actions">{status?.invite_active && <button className="button outline" disabled={busy} onClick={() => void mutate('revoke-invite')}>Cancel connection link</button>}{activeDevice && <button className="button outline" disabled={busy} onClick={() => void mutate('revoke-device')}>Disconnect phone</button>}<button className="button primary" disabled={busy || !status} onClick={() => void mutate('issue')}>{busy ? 'Working…' : activeDevice ? 'Connect new phone' : 'Create connection link'}</button><button className="button outline" disabled={busy} onClick={onClose}>Done</button></div>
-  </div></Modal>
+  </div>{confirmDialog}</Modal>
 }
 
 function OverviewActivityDialog({api,gym,activityId,onClose}:{api:Phase9ActivityApi;gym:string;activityId:string;onClose():void}){

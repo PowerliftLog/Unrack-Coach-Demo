@@ -3,6 +3,7 @@ import { useEffect, useId, useRef, useState, type FormEvent } from 'react'
 import { ManualTabList } from './ManualTabList'
 import { MaxReportInbox } from './MaxReportInbox'
 import { ModalDialog } from './ModalDialog'
+import { useConfirm } from './ConfirmDialog'
 import { splitProgrammingMaxes } from './lib/athlete-home-data'
 import { CoachApiError, type AthleteProfileInputV1, type AthleteProfileV1, type AthleteTrackingV1, type BacklogRevisionApi, type CoachAthleteMetricsV1, type ConnectedCoachApiV3, type ConnectedCoachApiV4, type PercentageProgrammingApi, type ProgrammingMaxesV1, type ProgrammingMaxRecordV1, type TrainingReportV1 } from './lib/coach-api'
 import { convertProfileWeight, testedMaxForSubmission, ProfileMaxValidationError, type WeightUnit } from './lib/profile-max-entry'
@@ -136,6 +137,7 @@ function AthleteProfile({
   api, gymId, athleteId, athleteName, canEditPresets = false, initialTab, initialReportId,
   onReportReviewed, onClose, onSaved, onCycleClosed, inline = false,
 }: ProfileProps & { initialTab: AthleteProfileTab; athleteName?: string; inline?: boolean }) {
+  const { confirm, confirmDialog } = useConfirm()
   const [tab, setTab] = useState<AthleteProfileTab | InlineTab>(initialTab)
   const [loadBodyHistory, setLoadBodyHistory] = useState(!inline)
   const [profile, setProfile] = useState<AthleteProfileV1 | null>(null)
@@ -349,7 +351,12 @@ function AthleteProfile({
 
   const closeCycleFor = async (assignmentId: string) => {
     if (!api.completeCoachAssignmentCycleV1 || cycleClosing) return
-    if (!window.confirm('Close this cycle and make its final training report available? Every assigned workout must be completed or skipped.')) return
+    if (!(await confirm({
+      title: 'Close this cycle?',
+      body: 'Every assigned workout must be completed or skipped. Closing makes the final training report available.',
+      confirmLabel: 'Close cycle',
+      cancelLabel: 'Keep cycle open',
+    }))) return
     setCycleClosing(true)
     setCycleError(null)
     try {
@@ -544,6 +551,7 @@ function AthleteProfile({
     const { current, history } = splitProgrammingMaxes(maxes?.maxes ?? [])
     const tabs: [InlineTab, string][] = [['maxes', 'Maxes'], ['tracking', 'Lifts tracked'], ['body', 'Body & history']]
     return <section className="ap-panel" aria-labelledby={`${panelId}-heading`}>
+      {confirmDialog}
       <header className="ap-heading">
         <h2 id={`${panelId}-heading`} ref={heading} tabIndex={-1}>Profile</h2>
         <button type="button" className="button outline" onClick={onClose}>← Back to overview</button>
@@ -627,6 +635,7 @@ function AthleteProfile({
   }
 
   return <ModalDialog className="modal-backdrop athlete-workspace-backdrop" labelledBy="athlete-profile-title" onEscape={onClose}>
+    {confirmDialog}
     <div className="dialog athlete-profile-dialog athlete-workspace">
       <button className="close" aria-label="Close athlete profile" type="button" onClick={onClose}>×</button>
       <p className="eyebrow">ATHLETE WORKSPACE</p>

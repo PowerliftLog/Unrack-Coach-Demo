@@ -155,12 +155,16 @@ type ActivityProps = { onActivity(item: CoachRecentActivityItemV1): void }
 function WorkoutRows({ items, onActivity }: ActivityProps & { items: CoachRecentActivityItemV1[] }) {
   return <ul className="ah-list">
     {items.map(item => <li key={item.activity_id}>
-      <button type="button" className="ah-workout-row" onClick={() => onActivity(item)}>
+      {item.outcome === 'reset' ? <div className="ah-workout-row ah-reset-row">
+        <time className="ah-meta" dateTime={item.performed_at}>{activityDate.format(Date.parse(item.performed_at))}</time>
+        <strong title={item.day_label}>{item.day_label}</strong>
+        <span className="ah-outcome" aria-hidden="true">↺</span>
+      </div> : <button type="button" className="ah-workout-row" onClick={() => onActivity(item)}>
         <time className="ah-meta" dateTime={item.performed_at}>{activityDate.format(Date.parse(item.performed_at))}</time>
         <strong title={item.day_label}>{item.day_label}</strong>
         <span className="ah-outcome" data-state={item.outcome}>{dayStatus[item.outcome]}</span>
         <span aria-hidden="true">›</span>
-      </button>
+      </button>}
     </li>)}
   </ul>
 }

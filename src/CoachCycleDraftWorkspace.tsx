@@ -26,6 +26,7 @@ import { CoachConvertPercentDialog, type PercentConversionRequest } from './Coac
 import { CoachExcelNextCycleError } from './lib/coach-excel-next-cycle-client'
 import type { CoachCycleRunningState, CoachCycleRunningUpdateInput, CoachExcelNextCyclePublishResult } from './lib/coach-excel-next-cycle-api'
 import { ModalDialog } from './ModalDialog'
+import { CoachWorkoutReset, type WorkoutResetApi } from './CoachWorkoutReset'
 import { CoachBuilderToolbar } from './CoachBuilderToolbar'
 import { CoachCycleStrip, classifyCycles, runningCycleProgress, type CycleDraft, type CycleSelection } from './CoachCycleStrip'
 import { builderStatus, cycleSendState, queuedDraftId, type Queued } from './lib/cycle-send-state'
@@ -39,6 +40,7 @@ export type CoachExcelBetaReview = {
 }
 export type CoachCycleDraftWorkspaceProps = {
   excelBetaReview?: CoachExcelBetaReview | null
+  workoutResetApi?: WorkoutResetApi
   api: ReturnType<typeof createCoachCycleDraftApi>
   excelPublishApi?: ReturnType<typeof createCoachExcelPublishApi> | null
   excelPreviewApi?: ReturnType<typeof createCoachExcelPreviewApi> | null
@@ -236,7 +238,7 @@ export function CoachBuilderStart({ api, gym, clients, onStarted, navigationRef 
 export default function CoachCycleDraftWorkspace(props: CoachCycleDraftWorkspaceProps) {
   return <DraftWorkspace key={`${props.ownerSubject}:${props.gym}:${props.athlete}`} {...props} />
 }
-function DraftWorkspace({ excelBetaReview, api, excelPublishApi, excelPreviewApi, templateApi, publishPreviewApi, commitV2Api, openPending, previewV2Api, previewV2AdmissionVersion, ownerSubject, gym, athlete, athleteName, currentProgram, athleteHistory, getProgrammingMaxesV1, saveProgrammingMaxV1, getAthleteTrackingV1, draftNames = false, autoOpen = false, openProgram = null, libraryClients, erasedAthleteDraftApi, layout, today, initialDraftId, navigationRef, onBack }: CoachCycleDraftWorkspaceProps) {
+function DraftWorkspace({ excelBetaReview, workoutResetApi, api, excelPublishApi, excelPreviewApi, templateApi, publishPreviewApi, commitV2Api, openPending, previewV2Api, previewV2AdmissionVersion, ownerSubject, gym, athlete, athleteName, currentProgram, athleteHistory, getProgrammingMaxesV1, saveProgrammingMaxV1, getAthleteTrackingV1, draftNames = false, autoOpen = false, openProgram = null, libraryClients, erasedAthleteDraftApi, layout, today, initialDraftId, navigationRef, onBack }: CoachCycleDraftWorkspaceProps) {
   const twoScreen = layout === 'two-screen'
   const sheet = useRef<CoachSheetActions>(null)
   const [toolbarState, setToolbarState] = useState<CoachSheetToolbarState | null>(null)
@@ -254,6 +256,7 @@ function DraftWorkspace({ excelBetaReview, api, excelPublishApi, excelPreviewApi
   const [attemptedCycle, setAttemptedCycle] = useState<CycleSelection>()
   const [intakeReadFailed, setIntakeReadFailed] = useState(false)
   const [historyState, setHistoryState] = useState<AthleteHistoryState>({ status: 'loading' })
+  const [historyEpoch, setHistoryEpoch] = useState(0)
   useEffect(() => {
     if (!athleteHistory) return
     let active = true
@@ -261,7 +264,7 @@ function DraftWorkspace({ excelBetaReview, api, excelPublishApi, excelPreviewApi
       .then(history => { if (active) setHistoryState({ status: 'ready', history }) })
       .catch(() => { if (active) setHistoryState({ status: 'error' }) })
     return () => { active = false }
-  }, [athleteHistory, gym, athlete])
+  }, [athleteHistory, gym, athlete, historyEpoch])
   const [percentMaxes, setPercentMaxes] = useState<PercentMaxResolver>()
   const [conversion, setConversion] = useState<PercentConversionRequest | null>(null)
   const trackingCache = useRef<AthleteTrackingV1 | undefined>(undefined)
@@ -345,6 +348,7 @@ function DraftWorkspace({ excelBetaReview, api, excelPublishApi, excelPreviewApi
   const [running, setRunning] = useState<Running | null>(null)
   const runningRequest = useRef<CoachCycleRunningUpdateInput | null>(null)
   const [runningBusy, setRunningBusy] = useState(false)
+  const [resetRefreshFailed, setResetRefreshFailed] = useState(false)
   const runningApi = excelBetaReview?.nextCycleApi?.runningState && excelBetaReview.nextCycleApi.runningUpdate ? excelBetaReview.nextCycleApi : null
   /** Read the exact draft link, with null reserved for an unavailable check. */
   async function readRunningState(draft: string | null): Promise<CoachCycleRunningState | null> {
@@ -980,13 +984,16 @@ function DraftWorkspace({ excelBetaReview, api, excelPublishApi, excelPreviewApi
     else void load(selection)
   }
   async function updateRunningAfterPublish() {
-    const currentId = openRef.current?.id
     void refreshQueuedAfterMutation()
+    await refreshRunning()
+  }
+  async function refreshRunning() {
+    const currentId = openRef.current?.id
     const live = await readRunningState(null)
-    if (!alive.current || openRef.current?.id !== currentId) return
-    const linked = live?.linked ? live : null
-    if (live) setStripRunning(linked)
-    if (!linked) { if (live) setRunning(null); return }
+    if (!alive.current || openRef.current?.id !== currentId || !live) return false
+    const linked = live.linked ? live : null
+    setStripRunning(linked)
+    if (!linked) { setRunning(null); return true }
     const current = openRef.current
     if (current?.id === linked.draft_id) {
       setRunning(linked)
@@ -995,6 +1002,24 @@ function DraftWorkspace({ excelBetaReview, api, excelPublishApi, excelPreviewApi
         open({ ...current, initial: edits.current ?? current.initial, completed, mount: current.mount + 1 })
       }
     } else setRunning(null)
+    return true
+  }
+
+  async function workoutCleared(label: string) {
+    if (!alive.current) return
+    setHistoryState({ status: 'loading' })
+    setHistoryEpoch(epoch => epoch + 1)
+    const refreshed = await refreshRunning()
+    if (!alive.current) return
+    setResetRefreshFailed(!refreshed)
+    setMessage(`${label} cleared.`)
+  }
+  async function retryResetRefresh() {
+    setRunningBusy(true)
+    const refreshed = await refreshRunning()
+    if (!alive.current) return
+    setResetRefreshFailed(!refreshed)
+    setRunningBusy(false)
   }
 
   async function copyFromLibrary(record: CoachCycleDraftRecord, clientName: string, fromLibrary = false) {
@@ -1070,7 +1095,12 @@ function DraftWorkspace({ excelBetaReview, api, excelPublishApi, excelPreviewApi
     {twoScreen ? <header className="ccb-header">
       <h1>{athleteName}</h1>
       <CoachCycleStrip cycles={cycles} running={stripRunning} progress={progress} today={today} queued={queued} loading={loading} selected={selectedCycle} attempted={attemptedCycle}
-        disabled={loading || busy || publishBusy || runningBusy} onSelect={selectCycle} />
+        disabled={loading || busy || publishBusy || runningBusy} onSelect={selectCycle}
+        nowAction={workoutResetApi && stripRunning && <CoachWorkoutReset key={stripRunning.assignment_id}
+          api={workoutResetApi} gym={gym} athlete={athlete} athleteName={athleteName} assignment={stripRunning.assignment_id}
+          weeks={progress?.weeks ?? 0} done={stripRunning.done}
+          disabled={loading || busy || publishBusy || runningBusy}
+          onRefresh={async () => { await refreshRunning() }} onCleared={workoutCleared} />} />
       {(listFailed || intakeReadFailed) && <p className="ccd-note">Some cycles could not be loaded. <button disabled={busy || loading || publishBusy || runningBusy} onClick={() => void refresh()}>Refresh drafts</button></p>}
       {drafts.length === 100 && <p className="ccd-note">Showing up to 100 drafts. Older drafts may not be listed.</p>}
     </header> : <>
@@ -1101,6 +1131,8 @@ function DraftWorkspace({ excelBetaReview, api, excelPublishApi, excelPreviewApi
       onCopy={opened?.previous ? () => copyFromLibrary(opened.previous!, athleteName) : undefined} />}
     {twoScreen && resultBanner}
     {twoScreen && message && <p role="status" className="ccd-toolbar-notice">{message}</p>}
+    {twoScreen && resetRefreshFailed && <p className="ccd-note">The running cycle couldn’t be refreshed. <button type="button"
+      disabled={loading || busy || publishBusy || runningBusy} onClick={() => void retryResetRefresh()}>Refresh running cycle</button></p>}
     {readOnly && <p className="ccb-readonly">This cycle's dates have passed, so it opens read-only. Use as start for next cycle to reuse it.</p>}
     {opened && <CoachSheetEditorProof key={`${opened.id}:${opened.mount}`} initialDraft={opened.initial} initialClientId={athlete} cycleId={opened.id} clientOptions={[{ id: athlete, name: athleteName }]} localPersistence={false} serverClean={sourceClean} onDraftChange={readOnly ? undefined : draftChanged} onSaveDraft={readOnly ? undefined : save}
       exerciseReference={athleteHistory ? name => <ExercisePastPerformance name={name} state={historyState} layout="table" /> : undefined}

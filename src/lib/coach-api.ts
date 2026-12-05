@@ -1,3 +1,4 @@
+import { createCoachWorkoutResetApi, workoutResetErrorMessages, type CoachWorkoutResetApi } from './coach-workout-reset-api'
 import type { AthleteScheduleWorkout } from '../AthleteSchedulePanel'
 import type { AppMode } from './config'
 import { COACH_CYCLE_DRAFT_READ_MAX_BYTES, isCoachCycleDraftSource, isCoachCycleDraftWeekday, type CoachCycleDraftSource } from './coach-cycle-draft-api'
@@ -645,7 +646,7 @@ export type CoachRecentActivityItemV1 = {
   assignment_id: Phase4Uuid
   program_name: string
   day_label: string
-  outcome: 'completed' | 'skipped'
+  outcome: 'completed' | 'skipped' | 'reset'
   performed_at: string
   recorded_at: string
 }
@@ -1424,8 +1425,10 @@ export type CoachApiErrorCode = 'session_expired' | 'stale_builder_version' | 'd
   | 'cycle_not_active' | 'cycle_workouts_incomplete'
   | 'settings_changed' | 'feature_unavailable' | 'client_membership_changed' | 'personal_review_changed' | 'personal_row_changed' | 'personal_snapshot_changed'
   | 'erase_confirm_required' | 'erase_refused' | 'erase_timed_out'
+  | keyof typeof workoutResetErrorMessages
 
 const coachApiErrorMessages: Record<CoachApiErrorCode, string> = {
+  ...workoutResetErrorMessages,
   erase_confirm_required: "Type the client's name exactly as it appears on the roster.",
   erase_refused: "This athlete's data can't be deleted from Coach right now. Ask the athlete to use Delete my data in the app, or contact support.",
   erase_timed_out: "Nothing was deleted. This athlete has more history than one delete can handle. Contact Unrack support and we'll delete it for you.",
@@ -1925,11 +1928,11 @@ function phase6AssignmentsPage(value: unknown, input: Parameters<Phase6ProgramAr
     && (value.next_cursor === null || (value.items.length > 0 && value.next_cursor.assigned_at === value.items[value.items.length - 1].assigned_at && value.next_cursor.assignment_id === value.items[value.items.length - 1].assignment_id && value.next_read_token !== null && sameTokenExcept(value.dashboard_read_token, value.next_read_token, ['cursor_assigned_at', 'cursor_assignment_id']) && value.next_read_token.cursor_assigned_at === value.next_cursor.assigned_at && value.next_read_token.cursor_assignment_id === value.next_cursor.assignment_id))
 }
 
-function phase9ActivityItem(value: unknown): value is CoachRecentActivityItemV1 {
+function phase9ActivityItem(value: unknown, allowReset = false): value is CoachRecentActivityItemV1 {
   return exactKeys(value, ['activity_id', 'athlete_id', 'roster_name', 'assignment_id', 'program_name', 'day_label', 'outcome', 'performed_at', 'recorded_at'])
     && phase4Uuid(value.activity_id) && phase4Uuid(value.athlete_id) && phase4AuthoredText(value.roster_name, 120)
     && phase4Uuid(value.assignment_id) && phase4AuthoredText(value.program_name, 120)
-    && phase4AuthoredText(value.day_label, 120) && phase4Enum(value.outcome, ['completed', 'skipped'])
+    && phase4AuthoredText(value.day_label, 120) && (phase4Enum(value.outcome, ['completed', 'skipped']) || (allowReset && value.outcome === 'reset'))
     && phase4Timestamp(value.performed_at) && phase4Timestamp(value.recorded_at)
 }
 
@@ -1945,7 +1948,7 @@ function athleteRecentWorkouts(value: unknown, input: {gym:string;athlete:string
     || !phase4Timestamp(value.window_start) || !phase4Timestamp(value.window_end)) return false
   const start = activityTimestampMicros(value.window_start), end = activityTimestampMicros(value.window_end)
   if (end - start !== 7n * 86400000000n || start % 86400000000n !== 0n
-    || !phase4Array(value.items, 5, phase9ActivityItem) || !uniqueBy(value.items, item => item.activity_id)
+    || !phase4Array(value.items, 5, (item): item is CoachRecentActivityItemV1 => phase9ActivityItem(item)) || !uniqueBy(value.items, item => item.activity_id)
     || !value.items.every((item, index, items) => item.athlete_id === input.athlete
       && activityTimestampMicros(item.performed_at) >= start && activityTimestampMicros(item.performed_at) < end
       && (index === 0 || activityTimestampMicros(items[index-1].performed_at) > activityTimestampMicros(item.performed_at)
@@ -1970,9 +1973,9 @@ function phase9ActivityCursor(value: unknown): value is CoachRecentActivityCurso
     && phase4Timestamp(value.recorded_at) && phase4Uuid(value.activity_id)
 }
 
-function phase9ActivityPage(value: unknown, input: Parameters<Phase9ActivityApi['getCoachRecentActivityPageV1']>[0]): value is CoachRecentActivityPageV1 {
+function phase9ActivityPage(value: unknown, input: Parameters<Phase9ActivityApi['getCoachRecentActivityPageV1']>[0], allowReset = false): value is CoachRecentActivityPageV1 {
   return exactKeys(value, ['contract_version', 'items', 'has_more', 'next_cursor'])
-    && value.contract_version === 1 && phase4Array(value.items, 20, phase9ActivityItem)
+    && value.contract_version === 1 && phase4Array(value.items, 20, (item): item is CoachRecentActivityItemV1 => phase9ActivityItem(item, allowReset))
     && uniqueBy(value.items, item => item.activity_id) && recentActivityOrder(value.items)
     && typeof value.has_more === 'boolean' && (!value.has_more || value.items.length === input.page_size)
     && phase4Nullable(value.next_cursor, phase9ActivityCursor)
@@ -3715,7 +3718,8 @@ function oct18RemovalContext(value: unknown, athlete: string): value is CoachCli
 const oct18PersonalRequest: Phase4Validator<CoachPersonalTrackingRequestV2> = (value): value is CoachPersonalTrackingRequestV2 =>
   exactKeys(value, ['request_id', 'athlete_id', 'athlete_name', 'assignment_id', 'logical_exercise_id', 'exercise_name', 'status', 'exercise_id', 'review_version', 'created_at']) && [value.request_id, value.athlete_id, value.assignment_id, value.logical_exercise_id].every(phase4Uuid) && phase4NonemptyText(value.athlete_name, 120) && phase4NonemptyText(value.exercise_name, 120) && phase4Enum(value.status, ['pending', 'resolved', 'dismissed']) && phase4Nullable(value.exercise_id, phase4Uuid) && (value.status === 'resolved') === (value.exercise_id !== null) && phase4Integer(value.review_version, 0, Number.MAX_SAFE_INTEGER) && phase4Timestamp(value.created_at)
 
-type Phase4Route<Result> = {
+export type Phase4Route<Result> = {
+  headers?: Record<string, string>
   requestMaximum: number
   resultMaximum: number
   decode: Phase4Validator<Result>
@@ -3893,7 +3897,7 @@ function erasedAthleteDraftSummary(value: unknown): value is CoachErasedAthleteD
     && phase4Nullable(value.unit, item => phase4Enum(item, ['lb', 'kg']))
 }
 
-export function createConnectedCoachApi(options: ApiOptions): ConnectedCoachApiV4 & Phase5CorrectionApi & Phase55DashboardReadsApi & Phase55AssignmentLifecycleApi & Phase55WorkoutTemplateLibraryApi & Phase6ProgramArchiveApi & Phase9ActivityApi & Phase9ProgramTemplateApi & PercentageProgrammingApi & BacklogRevisionApi & OwnerOnboardingApi & October18CoachApi {
+export function createConnectedCoachApi(options: ApiOptions): ConnectedCoachApiV4 & Phase5CorrectionApi & Phase55DashboardReadsApi & Phase55AssignmentLifecycleApi & Phase55WorkoutTemplateLibraryApi & Phase6ProgramArchiveApi & Phase9ActivityApi & Phase9ProgramTemplateApi & PercentageProgrammingApi & BacklogRevisionApi & OwnerOnboardingApi & October18CoachApi & CoachWorkoutResetApi {
   if (options.mode !== 'connected') throw new Error('Connected coach API cannot be created in demo mode.')
   const request = options.request ?? fetch
   const baseUrl = options.baseUrl?.replace(/\/$/, '') ?? ''
@@ -3924,7 +3928,7 @@ export function createConnectedCoachApi(options: ApiOptions): ConnectedCoachApiV
     try {
       response = await request(`${baseUrl}${path}`, {
         method: 'POST',
-        headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' },
+        headers: { ...phase4?.headers, authorization: `Bearer ${token}`, 'content-type': 'application/json' },
         body: requestBody,
         credentials: 'omit',
       })
@@ -4381,9 +4385,10 @@ const phase55CalendarCreate = (value: unknown, input: CreateCalendarProgramInput
     getCoachAthleteNotesV1: (input:{target_gym:string;target_athlete:string}) => post<CoachAthleteNotesV1>('/api/coach-athlete-notes-v1',input,{requestMaximum:phase4DefaultRequestMaxBytes,resultMaximum:phase5SmallResultMaxBytes,trustedErrors:phase55DashboardErrors,decode:(value):value is CoachAthleteNotesV1 => notesResult(value,input)}),
     saveCoachAthleteNotesV1: (input:{request_id:string;target_gym:string;target_athlete:string;expected_version:number;note_text:string}) => post<CoachAthleteNotesV1>('/api/save-coach-athlete-notes-v1',input,{requestMaximum:65536,resultMaximum:phase5SmallResultMaxBytes,trustedErrors:phase55DashboardErrors,decode:(value):value is CoachAthleteNotesV1 => notesResult(value,input)}),
     getCoachAthleteRecentWorkoutsV1: (input:{gym:string;athlete:string}) => post<CoachAthleteRecentWorkoutsV1>('/api/coach-athlete-recent-workouts-v1', input, {requestMaximum:phase4DefaultRequestMaxBytes,resultMaximum:phase5SmallResultMaxBytes,trustedErrors:phase55DashboardErrors,decode:(value):value is CoachAthleteRecentWorkoutsV1 => athleteRecentWorkouts(value,input)}),
-    getCoachAthleteActivityPageV1: (input:Parameters<CoachOverviewApi['getCoachAthleteActivityPageV1']>[0]) => post<CoachAthleteActivityPageV1>('/api/coach-athlete-activity-page-v1',input,{requestMaximum:phase4DefaultRequestMaxBytes,resultMaximum:phase5SmallResultMaxBytes,trustedErrors:phase55DashboardErrors,decode:(value):value is CoachAthleteActivityPageV1 => {
+    ...createCoachWorkoutResetApi(post),
+    getCoachAthleteActivityPageV1: (input:Parameters<CoachOverviewApi['getCoachAthleteActivityPageV1']>[0]) => post<CoachAthleteActivityPageV1>('/api/coach-athlete-activity-page-v1',input,{headers:{'X-Unrack-Workout-Resets':'1'},requestMaximum:phase4DefaultRequestMaxBytes,resultMaximum:phase5SmallResultMaxBytes,trustedErrors:phase55DashboardErrors,decode:(value):value is CoachAthleteActivityPageV1 => {
       if(!exactKeys(value,['contract_version','items','has_more','next_cursor','summary']))return false
-      return exactKeys(value.summary,['completed','skipped','last_session']) && phase4Nullable(value.summary.last_session,(item):item is {performed_at:string;day_label:string}=>exactKeys(item,['performed_at','day_label'])&&phase4Timestamp(item.performed_at)&&phase4NonemptyText(item.day_label,120)) && phase4Integer(value.summary.completed,0,Number.MAX_SAFE_INTEGER) && phase4Integer(value.summary.skipped,0,Number.MAX_SAFE_INTEGER) && phase9ActivityPage({contract_version:value.contract_version,items:value.items,has_more:value.has_more,next_cursor:value.next_cursor},input) && (value.items as CoachRecentActivityItemV1[]).every(item=>item.athlete_id===input.athlete)
+      return exactKeys(value.summary,['completed','skipped','last_session']) && phase4Nullable(value.summary.last_session,(item):item is {performed_at:string;day_label:string}=>exactKeys(item,['performed_at','day_label'])&&phase4Timestamp(item.performed_at)&&phase4NonemptyText(item.day_label,120)) && phase4Integer(value.summary.completed,0,Number.MAX_SAFE_INTEGER) && phase4Integer(value.summary.skipped,0,Number.MAX_SAFE_INTEGER) && phase9ActivityPage({contract_version:value.contract_version,items:value.items,has_more:value.has_more,next_cursor:value.next_cursor},input,true) && (value.items as CoachRecentActivityItemV1[]).every(item=>item.athlete_id===input.athlete)
     }}),
     getCoachAthleteCalendarV1: (input) => post<{contract_version:1;workouts:AthleteScheduleWorkout[]}>('/api/coach-athlete-calendar-v1',input,{requestMaximum:phase4DefaultRequestMaxBytes,resultMaximum:1024*1024,trustedErrors:phase55DashboardErrors,decode:(value):value is {contract_version:1;workouts:AthleteScheduleWorkout[]}=>exactKeys(value,['contract_version','workouts'])&&value.contract_version===1&&phase4Array(value.workouts,2000,(row):row is AthleteScheduleWorkout=>exactKeys(row,['workout_instance_id','assignment_id','logical_day_id','receipt_id','title','program_name','week_ordinal','day_ordinal','original_date','scheduled_date','version','state','updated_at','note'])&&[row.workout_instance_id,row.assignment_id,row.logical_day_id].every(phase4Uuid)&&phase4Nullable(row.receipt_id,phase4Uuid)&&phase4NonemptyText(row.title,120)&&phase4NonemptyText(row.program_name,120)&&phase4Integer(row.week_ordinal,1,1000)&&phase4Integer(row.day_ordinal,1,7)&&phase4Nullable(row.original_date,phase4Date)&&phase4Nullable(row.scheduled_date,phase4Date)&&phase4Integer(row.version,0,Number.MAX_SAFE_INTEGER)&&phase4Enum(row.state,['not_started','in_progress','completed','skipped'])&&phase4Nullable(row.updated_at,phase4Timestamp)&&phase4Nullable(row.note,(item):item is string=>typeof item==='string'&&[...item].length<=500))}),
     getAthleteProfileV1: (input) => post<AthleteProfileV1>('/api/coach-athlete-profile-v1', input, { requestMaximum: phase4DefaultRequestMaxBytes, resultMaximum: phase5SmallResultMaxBytes, decode: value => athleteProfile(value, input.target_gym, input.target_athlete), trustedErrors: phase55DashboardErrors }),

@@ -44,8 +44,9 @@ try {
   await page.getByText('Showcase Athlete').first().waitFor()
   const keys = await page.evaluate(()=>Object.keys(localStorage))
   assert.ok(keys.includes('unrack-showcase-workspace-v1'))
-  page.once('dialog',dialog=>dialog.accept())
+  // Reset asks in an in-app dialog (in-app confirmations, 8fd0a92), not a browser confirm.
   await page.getByRole('button',{name:'Reset demo',exact:true}).click()
+  await page.getByRole('dialog',{name:'Reset the demo?'}).getByRole('button',{name:'Reset demo',exact:true}).click()
   await page.getByRole('heading',{name:'Client roster',exact:true}).waitFor()
   assert.ok(!JSON.stringify(await page.evaluate(()=>localStorage.getItem('unrack-showcase-workspace-v1'))).includes('Showcase Athlete'))
   blocked.push(...await page.evaluate(()=>window.__blocked??[]))

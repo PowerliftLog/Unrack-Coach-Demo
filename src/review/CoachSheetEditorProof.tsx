@@ -3,6 +3,7 @@ import { Workbook, type WorkbookInstance } from '@fortune-sheet/react'
 import type { Cell, Sheet, Hooks } from '@fortune-sheet/core'
 import { CoachCycleInterpretationPanel } from '../CoachCycleInterpretationPanel'
 import { ModalDialog } from '../ModalDialog'
+import { useConfirm } from '../ConfirmDialog'
 import { interpretCoachSheetDraft, type CoachGeneratedSheetInterpretation } from '../lib/coach-sheet-interpret-generated'
 import { compileCoachCycleDestination, compileCoachCycleDestinationV2, compileCoachCycleSchedule, compileCoachCycleScheduleV2, type CoachCycleDestinationIssue, type CoachCycleDestinationScheduleV2 } from '../lib/coach-cycle-destination'
 import { COACH_CYCLE_PUBLISH_LIMITS } from '../lib/coach-cycle-limits'
@@ -213,7 +214,8 @@ export function sheetFlags(intake: Intake, counts: Record<string, number>, block
         const match = max.matchedByAlias ? ` ${displayName} matched to ${max.name} automatically.` : ''
         percentages.set(source.address, { cell: { ...cell, loads }, flag: {
           ...at, label, kind: 'yellow', percent: 'ready',
-          message: `${max.name} max ${max.value} ${max.unit} found. Use ${percentConversionLabel(intake.unit)} to apply.`,
+          message: cellActions ? `${max.name} max ${max.value} ${max.unit} found.`
+            : `${max.name} max ${max.value} ${max.unit} found. Use ${percentConversionLabel(intake.unit)} to apply.`,
           explanation: cellActions ? `${equation}.${match}` : `${equation}. Press ${percentConversionLabel(intake.unit)} to apply.`,
         } })
       } else {
@@ -391,6 +393,7 @@ type StructureSnapshot = {
 type StructureRemoval = { week: number } | { day: string }
 
 export default function CoachSheetEditorProof({ initialDraft, cycleId, initialClientId, onDraftChange, onSaveDraft, clientOptions, localPersistence = true, serverClean, onPublishReady, exerciseReference, percentMaxes, onConvertPercent, onSaveMax, layout = 'classic', publishBusy = false, completedWorkouts, exerciseByWeek = false, toolbarRef, onToolbarState, readOnly: locked = false, shapeLocked, onBuildDraft, intakeDisabled = false }: CoachSheetEditorProps = {}) {
+  const { confirm, confirmDialog } = useConfirm()
   const twoScreen = layout === 'two-screen'
   const workspace = layout !== 'classic'
   const readOnly = twoScreen && locked
@@ -490,7 +493,7 @@ export default function CoachSheetEditorProof({ initialDraft, cycleId, initialCl
   const [reviewSchedule, setReviewSchedule] = useState<CoachCycleDestinationScheduleV2 | null>(null)
   const [destinationIssues, setDestinationIssues] = useState<CoachCycleDestinationIssue[]>([])
   const [message, setMessage] = useState(previous.current ? (localPersistence ? 'Saved draft reopened from this browser.' : 'Saved draft reopened from Coach storage.') : '')
-  const [zoom, setZoom] = useState(twoScreen ? 1 : 0.6)
+  const [zoom, setZoom] = useState(twoScreen ? 0.5 : 0.6)
   const workbook = useRef<WorkbookInstance>(null)
   const gridRef = useRef<HTMLDivElement>(null)
   // Block actions and zoom remount the engine. Restore the scroll position or reveal an inserted exercise.
@@ -743,10 +746,10 @@ export default function CoachSheetEditorProof({ initialDraft, cycleId, initialCl
     setIntake(nextIntake)
     setActiveIntake(nextIntake)
     setSettingsOpen(false)
-    replaceSheet(next, 'Cycle settings saved.')
+    replaceSheet(next, 'Cycle details saved.')
   }
 
-  function start() {
+  async function start() {
     if (readOnly || (twoScreen && intakeDisabled)) return
     const buildIntake = { ...intake, name: commitCycleName(true) }
     if (twoScreen && onBuildDraft) {
@@ -754,7 +757,13 @@ export default function CoachSheetEditorProof({ initialDraft, cycleId, initialCl
       onBuildDraft({ format: 'unrack-generated-cycle-v1', intake: buildIntake, counts, blockIds: initialBlockIds(buildIntake, counts), sheets: generate(buildIntake, counts) })
       return
     }
-    if (sheets && !window.confirm('Replace this worksheet with a blank template? Save your current draft first to keep it.')) return
+    if (sheets && !(await confirm({
+      title: 'Start from a blank worksheet?',
+      body: 'This replaces the worksheet with a blank template. Save your draft first to keep it.',
+      confirmLabel: 'Use blank worksheet',
+      cancelLabel: 'Keep worksheet',
+      destructive: true,
+    }))) return
     setReview(null)
     setDestinationIssues([])
     const newCounts = initialCounts(buildIntake)
@@ -901,7 +910,7 @@ export default function CoachSheetEditorProof({ initialDraft, cycleId, initialCl
       </ModalDialog>}
     </div>
   }
-  function changeBlock(day: string, block: number, action: 'add' | 'remove' | 'up' | 'down') {
+  async function changeBlock(day: string, block: number, action: 'add' | 'remove' | 'up' | 'down') {
     const ids = blockIds[day]
     const index = Math.min(block, ids.length - 1)
     const nextIds = [...ids]
@@ -912,7 +921,16 @@ export default function CoachSheetEditorProof({ initialDraft, cycleId, initialCl
       if (ids.length <= 1) return
       const matrix = sheetMatrix(current.current[0]), base = activeIntake.days.indexOf(day) * 5
       const occupied = Array.from({ length: activeIntake.weeks }, (_, week) => [1, 2, 3].some(column => String(matrix[2 + index * (activeIntake.weeks + 1) + week]?.[base + column]?.v ?? '').trim())).some(Boolean)
-      if (occupied && !window.confirm(`Remove ${blockName(day, index)} from ${day}, with all its weekly entries?`)) return
+      if (occupied) {
+        const name = blockName(day, index)
+        if (!(await confirm({
+          title: `Remove ${name}?`,
+          body: `This removes ${name} from ${day}, with all its weekly entries.`,
+          confirmLabel: `Remove ${name}`,
+          cancelLabel: `Keep ${name}`,
+          destructive: true,
+        }))) return
+      }
       nextIds.splice(index, 1)
     } else {
       const destination = index + (action === 'up' ? -1 : 1)
@@ -1103,7 +1121,7 @@ export default function CoachSheetEditorProof({ initialDraft, cycleId, initialCl
     ?? (!twoScreen && activeBlock ? check.flags.find(flag => { const block = blockAt(activeIntake, counts, flag.row, flag.column); return block?.day === activeBlock.day && block.block === activeBlock.block }) : undefined) : undefined
 
   function changeZoom(direction: -1 | 1) {
-    const nextZoom = Math.max(0.5, Math.min(1.5, Math.round((zoom + direction * 0.1) * 10) / 10))
+    const nextZoom = Math.max(twoScreen ? 0.3 : 0.5, Math.min(1.5, Math.round((zoom + direction * 0.1) * 10) / 10))
     if (nextZoom === zoom) return
     // Remount from the latest source so in-cell edits survive the zoom change.
     keepView(nextZoom / zoom)
@@ -1142,7 +1160,9 @@ export default function CoachSheetEditorProof({ initialDraft, cycleId, initialCl
       apply(conversions) {
         if (!conversions.length) return
         if (current.current !== source) {
-          setMessage(`The worksheet changed. Open ${percentConversionLabel(activeIntake.unit)} again to review the latest cells.`)
+          setMessage(twoScreen
+            ? 'The worksheet changed. Try sending again to review the latest cells.'
+            : `The worksheet changed. Open ${percentConversionLabel(activeIntake.unit)} again to review the latest cells.`)
           return
         }
         const matrix = sheetMatrix(structuredClone(source[0]))
@@ -1373,11 +1393,12 @@ export default function CoachSheetEditorProof({ initialDraft, cycleId, initialCl
   const Page = twoScreen && onBuildDraft ? 'div' : 'main'
   const grid = sheets && <div className="cse-grid" ref={gridRef} aria-label="Coach spreadsheet editor" onKeyDownCapture={workspace ? () => setCardOpen(false) : undefined}><Workbook key={revision} ref={workbook} data={editorSheets} defaultFontSize={16} showSheetTabs={false} showToolbar={false} {...(readOnly ? { allowEdit: false } : {})} showFormulaBar={false} addRows={0} cellContextMenu={readOnly ? ['copy'] : ['copy', 'paste']} headerContextMenu={[]} sheetTabContextMenu={[]} hooks={editorHooks} onChange={acceptChange}/></div>
   return <Page className={workspace ? 'cse-page cse-page-workspace' : 'cse-page'}>
+    {confirmDialog}
     {!workspace && <header className="cse-top"><span>UNRACK <b>COACH</b></span><span>{localPersistence ? 'LOCAL REVIEW · EMBEDDED SPREADSHEET PROOF' : 'TRAINING CYCLE BUILDER'}</span></header>}
     {twoScreen && sheets && !readOnly && <div className="ccb-hint">{hint}</div>}
-    {showIntake && (editSettings ? <section inert={intakeDisabled} className="cse-intake cse-cycle-settings" aria-label="Cycle settings">
+    {showIntake && (editSettings ? <section inert={intakeDisabled} className="cse-intake cse-cycle-settings" aria-label="Cycle details">
       <form onSubmit={event => { event.preventDefault(); saveSettings() }}>
-        <p>Cycle settings (name, start date, unit). Saving never clears the sheet.</p>
+        <p>Cycle details (name, start date, unit). Saving never clears the sheet.</p>
         <div className="cse-fields">
           <label>Cycle name<input ref={cycleNameInput} value={intake.name}
             onChange={event => { const name = event.target.value; setIntake(staged => ({ ...staged, name })) }}
@@ -1398,8 +1419,8 @@ export default function CoachSheetEditorProof({ initialDraft, cycleId, initialCl
         </div>
         {shapeLocked && <p className="cse-settings-lock">Start date and unit stay as sent on a running program.</p>}
       </form>
-    </section> : <section inert={twoScreen && intakeDisabled} className="cse-intake" aria-label={workspace && sheets ? 'Cycle settings' : undefined}>
-      {!(twoScreen && onBuildDraft) && (workspace && sheets ? <div><p className="cse-kicker">CYCLE SETTINGS</p><h1>Change the cycle shape</h1><p>Rebuilding replaces this sheet with a blank one in the new shape. Save first if you want to keep this version.</p></div>
+    </section> : <section inert={twoScreen && intakeDisabled} className="cse-intake" aria-label={workspace && sheets ? 'Cycle details' : undefined}>
+      {!(twoScreen && onBuildDraft) && (workspace && sheets ? <div><p className="cse-kicker">CYCLE DETAILS</p><h1>Change the cycle shape</h1><p>Rebuilding replaces this sheet with a blank one in the new shape. Save first if you want to keep this version.</p></div>
       : <div><p className="cse-kicker">NEW TRAINING CYCLE</p><h1>Build in a spreadsheet</h1><p>{localPersistence ? 'Choose the cycle shape, then program directly in the cells. This local proof does not publish to athletes.' : 'Choose the cycle shape, program directly in the cells, and review every prescription before publishing.'}</p></div>)}
       <div className="cse-fields">
         <label>Client{clientOptions ? <select value={intake.client} onChange={e => setIntake({ ...intake, client: e.target.value })}><option value="">Select a client</option>{clientOptions.map(client => <option key={client.id} value={client.id}>{client.name}</option>)}</select> : <input value={intake.client} placeholder="Select client in connected builder" onChange={e => setIntake({ ...intake, client: e.target.value })}/>}</label>
@@ -1422,7 +1443,7 @@ export default function CoachSheetEditorProof({ initialDraft, cycleId, initialCl
     </section>)}
     {sheets && <section className="cse-workspace">
       {!twoScreen && <div className="cse-workspace-head">{workspace
-        ? <div className="cse-workspace-meta"><button className="cse-settings-toggle" aria-expanded={settingsOpen} onClick={() => setSettingsOpen(value => !value)}>Cycle settings</button><span>{activeIntake.weeks} {activeIntake.weeks === 1 ? 'week' : 'weeks'} · {activeIntake.days.map(day => day.slice(0, 3)).join(', ')} · {activeIntake.unit}</span>{activeIntake.days.length > 1 && <span className="cse-day-jump" role="group" aria-label="Go to day">Go to {activeIntake.days.map((day, index) => <button key={day} onClick={() => jumpToDay(index)}>{day.slice(0, 3)}</button>)}</span>}{hint}</div>
+        ? <div className="cse-workspace-meta"><button className="cse-settings-toggle" aria-expanded={settingsOpen} onClick={() => setSettingsOpen(value => !value)}>Cycle details</button><span>{activeIntake.weeks} {activeIntake.weeks === 1 ? 'week' : 'weeks'} · {activeIntake.days.map(day => day.slice(0, 3)).join(', ')} · {activeIntake.unit}</span>{activeIntake.days.length > 1 && <span className="cse-day-jump" role="group" aria-label="Go to day">Go to {activeIntake.days.map((day, index) => <button key={day} onClick={() => jumpToDay(index)}>{day.slice(0, 3)}</button>)}</span>}{hint}</div>
         : <div><p className="cse-kicker">WORKSHEET</p><h2>{activeIntake.name}</h2><span>{activeIntake.weeks} weeks · {activeIntake.days.join(', ')} · {activeIntake.unit}</span></div>}<div className="cse-actions"><div className="cse-zoom" aria-label="Spreadsheet zoom"><button aria-label="Zoom out" disabled={zoom <= 0.5} onClick={() => changeZoom(-1)}>−</button><span>{Math.round(zoom * 100)}%</span><button aria-label="Zoom in" disabled={zoom >= 1.5} onClick={() => changeZoom(1)}>+</button></div><span className="cse-divider" aria-hidden="true" /><button onClick={() => void save()} disabled={saving || !localPersistence && !onSaveDraft}>{saving ? 'Saving…' : 'Save draft'}</button>{workspace && percentMaxes && onConvertPercent && <button disabled={saving || publishing || publishBusy || !check.percentCells.length} onClick={() => openConvert()}>{percentConversionLabel(activeIntake.unit)}</button>}{!(workspace && onPublishReady) && <button className={onPublishReady ? undefined : 'cse-primary'} onClick={() => reviewInterpretation()}>Review cycle</button>}{onPublishReady && <button className="cse-primary" disabled={publishing || saving || publishBusy || publishBlocked} title={publishBlocked ? 'Fix the highlighted cells to publish' : undefined} onClick={() => void publish()}>{publishing || publishBusy ? 'Publishing…' : 'Publish'}</button>}</div></div>}
       {workspace && problemCount > 0 && <div className="cse-flags" role="region" aria-label="Cells to fix">
         <strong>{check.percentCells.length > 0 ? percentHeader : problemCount === 1 ? '1 thing to fix before publishing' : `${problemCount} things to fix before publishing`}</strong>

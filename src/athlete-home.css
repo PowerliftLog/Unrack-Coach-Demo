@@ -173,3 +173,6 @@
   .ah-week { grid-template-columns: repeat(3, minmax(0, 1fr)); }
   .ah-strength-grid { grid-template-columns: minmax(0, 1fr); }
 }
+
+.ah-workout-row.ah-reset-row { cursor: default; background: transparent; }
+.ah-reset-row > span:last-child { color: var(--text-muted); text-align: left; }

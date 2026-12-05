@@ -611,3 +611,6 @@ button:focus-visible, input:focus-visible, [role='tab']:focus-visible {
 .roster-table .roster-more>summary{padding:0 10px;font-size:18px;letter-spacing:1px;min-width:40px;justify-content:center}
 /* Native <dialog> modals (ModalDialog.tsx): drop the browser's dialog box so the existing backdrop classes keep their look. Don't hide it while closed: React autoFocus runs just before showModal(). */
 dialog.native-modal{width:auto;height:auto;max-width:none;max-height:none;margin:0;border:0;color:inherit;overflow:visible}dialog.native-modal::backdrop{background:transparent}
+.coach-confirm { position: fixed; inset: 0; margin: auto; width: min(480px, calc(100vw - 32px)); max-height: calc(100dvh - 32px); box-sizing: border-box; border: 0; overflow: auto; }
+.coach-confirm::backdrop { background: #000000a8; }
+.coach-confirm .dialog-actions { flex-wrap: wrap; }

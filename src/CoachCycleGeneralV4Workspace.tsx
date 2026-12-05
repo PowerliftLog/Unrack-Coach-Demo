@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import type { Sheet } from '@fortune-sheet/core'
+import { useConfirm } from './ConfirmDialog'
 import CoachSheetEditorProof, { type CoachSheetDraft } from './review/CoachSheetEditorProof'
 import { extractCoachCycleTemplate } from './lib/coach-cycle-template'
 import { isCoachCycleTemplateSnapshot, type CoachCycleTemplateSnapshot } from './lib/coach-cycle-template-api'
@@ -75,6 +76,7 @@ function BindingWorkspace(props: CoachCycleGeneralV4WorkspaceProps) {
   return <BoundWorkspace key={`${binding.library_generation}:${binding.client_generation}`} {...props} binding={binding} onRebind={rebind} />
 }
 function BoundWorkspace({ api, publicationApi, publicationV5Api, ownerSubject, gym, athlete, athleteName, onBack, binding, onRebind }: CoachCycleGeneralV4WorkspaceProps & { binding: CoachCycleGeneralV4BindResult; onRebind(): void }) {
+  const { confirm, confirmDialog } = useConfirm()
   const scope: CoachCycleGeneralV4ClientScope = { gym, athlete, library_generation: binding.library_generation, client_generation: binding.client_generation }
   const library = { gym, library_generation: binding.library_generation }
   const life = useRef(0)
@@ -122,9 +124,16 @@ function BoundWorkspace({ api, publicationApi, publicationV5Api, ownerSubject, g
     edits.current = record ? editorDraft(record) : null
     setClean(Boolean(record))
   }
-  function replaceAllowed() {
+  async function replaceAllowed(): Promise<boolean> {
     const record = openedRef.current?.record
-    return !edits.current || Boolean(record && sameWorksheet(edits.current, record.source)) || window.confirm('Discard unsaved worksheet edits? Save draft first to keep them.')
+    if (!edits.current || (record && sameWorksheet(edits.current, record.source))) return true
+    return confirm({
+      title: 'Discard worksheet edits?',
+      body: 'Your worksheet has unsaved edits. Save draft first to keep them.',
+      confirmLabel: 'Discard edits',
+      cancelLabel: 'Keep editing',
+      destructive: true,
+    })
   }
   function fail(error: unknown) {
     if (error instanceof CoachCycleGeneralV4Error && ['session_expired', 'access_denied'].includes(error.code)) {
@@ -199,12 +208,14 @@ function BoundWorkspace({ api, publicationApi, publicationV5Api, ownerSubject, g
   }
   async function mutate(operation: Pending['operation'], send: () => Promise<CoachCycleGeneralV4Receipt>, request: string) {
     if (busyRef.current || pending || publicationBlocked || fatal || recoveryError) throw new Error('Resolve the current operation first')
+    const epoch = life.current
+    if (operation === 'apply' && !(await replaceAllowed())) throw new Error('Application cancelled')
+    if (!current(epoch) || busyRef.current) throw new Error('Resolve the current operation first')
     try {
       if (readCoachCycleGeneralV4Pending(ownerSubject, scope) || readCoachCycleGeneralV4PublicationPending(ownerSubject, scope)
         || readCoachCycleGeneralV5PublicationPending(ownerSubject, scope)) throw new Error('Resolve the current operation first')
     } catch (error) { setRecoveryError('A retained operation or unreadable recovery record blocks new changes. Resolve it or recheck access.'); throw error }
-    if (operation === 'apply' && !replaceAllowed()) throw new Error('Application cancelled')
-    const epoch = life.current, entry: Pending = { owner: ownerSubject, scope, request, operation }, sourceRecord = openedRef.current?.record
+    const entry: Pending = { owner: ownerSubject, scope, request, operation }, sourceRecord = openedRef.current?.record
     try { storeCoachCycleGeneralV4Pending(entry) }
     catch { setRecoveryError('Operation recovery storage could not be verified. No request was sent.'); throw new Error('Operation recovery unavailable') }
     busyRef.current = true; setBusy(true)
@@ -345,21 +356,55 @@ function BoundWorkspace({ api, publicationApi, publicationV5Api, ownerSubject, g
     catch (error) { if (current(epoch)) fail(error); return false }
   }
   const disabled = busy || fatal || Boolean(pending) || publicationBlocked || Boolean(otherPublicationPending) || Boolean(recoveryError)
+  async function openSavedDraft(id: string) {
+    const askingEpoch = life.current
+    if (!(await replaceAllowed()) || !current(askingEpoch)) return
+    await readAction(async epoch => {
+      const record = await readDraft(id)
+      if (current(epoch)) open(record)
+    })
+  }
+  async function deleteTemplate() {
+    if (disabled || !selected) return
+    if (!(await confirm({
+      title: 'Delete this template?',
+      body: `${selected.snapshot.name} is removed from your templates. Drafts already made from it stay as they are.`,
+      confirmLabel: 'Delete template',
+      cancelLabel: 'Keep template',
+      destructive: true,
+    }))) return
+    const request = crypto.randomUUID()
+    void mutate('template-delete', () => api.templateDelete({ ...library, request, template: selected.template_id, expected_revision: selected.revision }), request).catch(() => {})
+  }
+  async function deleteDraft() {
+    const record = opened?.record
+    if (disabled || !record) return
+    if (!(await confirm({
+      title: 'Delete this saved draft?',
+      body: 'This private saved draft will be deleted.',
+      confirmLabel: 'Delete draft',
+      cancelLabel: 'Keep draft',
+      destructive: true,
+    }))) return
+    const request = crypto.randomUUID()
+    void mutate('delete', () => api.draftDelete({ ...scope, request, draft: record.draft_id, expected_revision: record.revision }), request).catch(() => {})
+  }
   const displayLabel = athleteName
   const pendingFenced = Boolean(pending && isCoachCycleGeneralV4PendingFenced(pending, ownerSubject, scope))
   if (fatal) return <section className="ccg-workspace"><p role="alert">{message}</p><button onClick={onBack}>Back to clients</button></section>
   return <section className="ccg-workspace">
-    <header className="ccg-heading"><div><button onClick={() => { if (replaceAllowed()) onBack() }}>← Back to clients</button><p>PRIVATE CYCLE WORKSPACE</p><h1>{athleteName}</h1><p>Save a worksheet or reuse a reviewed template. Every applied cycle needs fresh prescription review. Live publication remains closed pending separate rollout gates.</p></div><button disabled={busy} onClick={() => { if (replaceAllowed()) onRebind() }}>Recheck access</button></header>
+    {confirmDialog}
+    <header className="ccg-heading"><div><button onClick={async () => { if (await replaceAllowed()) onBack() }}>← Back to clients</button><p>PRIVATE CYCLE WORKSPACE</p><h1>{athleteName}</h1><p>Save a worksheet or reuse a reviewed template. Every applied cycle needs fresh prescription review. Live publication remains closed pending separate rollout gates.</p></div><button disabled={busy} onClick={async () => { if (await replaceAllowed()) onRebind() }}>Recheck access</button></header>
     <p className="ccg-message" role="status">{message || (busy ? 'Loading current drafts and templates…' : 'Current client access confirmed.')}</p>
     {recoveryError && <p role="alert">{recoveryError}</p>}
     {otherPublicationPending && <p role="alert">{otherPublicationPending} Recovery of the selected version remains available.</p>}
     {pending && <aside className="ccg-pending"><strong>Unconfirmed {pending.operation} for this client</strong><p>Request {pending.request}. Recovery sends only this request identity and scope. Resolution proves a historical commit or permanently cancels a missing request; it never resends worksheet text.</p>{pendingFenced ? <><p>The original operation is fenced by a retired authority generation. Its outcome remains unknown and it may already have completed. Archive its local recovery record to continue after another access check; archival does not retry, cancel or prove the outcome.</p><button disabled={busy} onClick={() => { try { archiveCoachCycleGeneralV4Pending(pending, ownerSubject, scope); setPending(null); onRebind() } catch { setRecoveryError('The unresolved request could not be archived. No new changes can be sent.') } }}>Archive unresolved request and recheck access</button></> : <button disabled={busy} onClick={() => void readAction(epoch => resolvePending(pending, epoch))}>Resolve uncertain request</button>}{historical && !pendingFenced && <button disabled={busy} onClick={() => { try { removeCoachCycleGeneralV4Pending(pending); setPending(null); onRebind() } catch { setRecoveryError('Operation recovery cleanup failed. No new changes can be sent.') } }}>Dismiss historical receipt and recheck access</button>}</aside>}
     <div className="ccg-library">
-      <section aria-label="Saved target drafts"><h2>Saved drafts</h2><button disabled={disabled} onClick={() => { if (replaceAllowed()) open(null) }}>New cycle draft</button>{!busy && !drafts.length && <p>No saved drafts for this client yet.</p>}<ul>{drafts.map((draft, index) => <li key={draft.draft_id}><button disabled={disabled} onClick={() => void readAction(async epoch => { if (!replaceAllowed()) return; const result = await readDraft(draft.draft_id); if (current(epoch)) open(result) })}>Open saved draft {index + 1} · revision {draft.revision}</button></li>)}</ul>{draftCursor && <button disabled={disabled} onClick={() => void readAction(async epoch => { const page = await api.list({ ...scope, kind: 'draft', page_limit: 100, cursor: draftCursor }); if (current(epoch)) { setDrafts(items => [...items, ...page.items as CoachCycleGeneralV4DraftSummary[]]); setDraftCursor(page.next_cursor) } })}>Load more drafts</button>}</section>
+      <section aria-label="Saved target drafts"><h2>Saved drafts</h2><button disabled={disabled} onClick={async () => { if (await replaceAllowed()) open(null) }}>New cycle draft</button>{!busy && !drafts.length && <p>No saved drafts for this client yet.</p>}<ul>{drafts.map((draft, index) => <li key={draft.draft_id}><button disabled={disabled} onClick={() => void openSavedDraft(draft.draft_id)}>Open saved draft {index + 1} · revision {draft.revision}</button></li>)}</ul>{draftCursor && <button disabled={disabled} onClick={() => void readAction(async epoch => { const page = await api.list({ ...scope, kind: 'draft', page_limit: 100, cursor: draftCursor }); if (current(epoch)) { setDrafts(items => [...items, ...page.items as CoachCycleGeneralV4DraftSummary[]]); setDraftCursor(page.next_cursor) } })}>Load more drafts</button>}</section>
       <section aria-label="Server template library"><h2>Reusable templates</h2>{!busy && !templates.length && <p>No reusable templates yet. Save an original draft, then review its reusable text.</p>}<ul>{templates.map(template => <li key={template.template_id}><button disabled={disabled} onClick={() => void readAction(async epoch => { const result = await api.templateRead({ ...library, template: template.template_id }); if (current(epoch)) { invalidatePublication(); setSelected(result); setStart(''); setUnit(''); setApplicationConfirmed(false) } })}>{template.name}</button></li>)}</ul>{templateCursor && <button disabled={disabled} onClick={() => void readAction(async epoch => { const page = await api.list({ ...library, athlete: null, client_generation: null, kind: 'template', page_limit: 100, cursor: templateCursor }); if (current(epoch)) { setTemplates(items => [...items, ...page.items as CoachCycleGeneralV4TemplateSummary[]]); setTemplateCursor(page.next_cursor) } })}>Load more templates</button>}</section>
     </div>
-    {selected && <section className="ccg-application" aria-label="Apply server template"><h2>Apply {selected.snapshot.name} to {athleteName}</h2><p>{selected.snapshot.weeks} weeks · {selected.snapshot.days.map(day => day.name).join(', ')}. Literal loads are unchanged when units change.</p><label>Fresh start date<input type="date" value={start} disabled={disabled} onChange={event => { invalidatePublication(); setStart(event.target.value); setApplicationConfirmed(false) }} /></label><label>Target unit<select value={unit} disabled={disabled} onChange={event => { invalidatePublication(); setUnit(event.target.value as typeof unit); setApplicationConfirmed(false) }}><option value="">Choose unit</option><option value="lb">lb</option><option value="kg">kg</option></select></label><label><input type="checkbox" disabled={disabled || !start || !unit} checked={applicationConfirmed} onChange={event => setApplicationConfirmed(event.target.checked)} />I confirm this client's date and unit and will review all prescriptions again.</label><button disabled={disabled || !start || !unit || !applicationConfirmed} onClick={() => { const request = crypto.randomUUID(); void mutate('apply', () => api.templateApply({ ...scope, request, template: selected.template_id, expected_revision: selected.revision, expected_hash: selected.snapshot_hash, start, unit: unit as 'lb' | 'kg', confirmed: true }), request).catch(() => {}) }}>Apply as saved target draft</button><button disabled={disabled} onClick={() => { if (window.confirm('Delete this reusable template? Existing target drafts remain independent.')) { const request = crypto.randomUUID(); void mutate('template-delete', () => api.templateDelete({ ...library, request, template: selected.template_id, expected_revision: selected.revision }), request).catch(() => {}) } }}>Delete server template</button></section>}
-    {opened && <><p>Create or edit the worksheet below, then choose Save draft above the sheet.</p><div className="ccg-draft-actions"><button disabled={disabled || !opened.record || !clean} onClick={beginReview}>Review reusable text</button><button disabled={disabled || !opened.record} onClick={() => { const record = opened.record; if (record && window.confirm('Delete this private saved draft?')) { const request = crypto.randomUUID(); void mutate('delete', () => api.draftDelete({ ...scope, request, draft: record.draft_id, expected_revision: record.revision }), request).catch(() => {}) } }}>Delete saved draft</button></div><fieldset className="ccg-editor" disabled={disabled} inert={disabled}><legend>Selected client worksheet</legend><CoachSheetEditorProof key={opened.mount} cycleId={opened.record?.draft_id} initialDraft={opened.record ? editorDraft(opened.record) : undefined} initialClientId={displayLabel} clientOptions={[{ id: displayLabel, name: displayLabel }]} localPersistence={false} serverClean={clean} onSaveDraft={save} onDraftChange={source => { invalidatePublication(); edits.current = source; const same = Boolean(openedRef.current?.record && sameWorksheet(source, openedRef.current.record.source)); setClean(same); if (!same) clearReview() }} /></fieldset></>}
+    {selected && <section className="ccg-application" aria-label="Apply server template"><h2>Apply {selected.snapshot.name} to {athleteName}</h2><p>{selected.snapshot.weeks} weeks · {selected.snapshot.days.map(day => day.name).join(', ')}. Literal loads are unchanged when units change.</p><label>Fresh start date<input type="date" value={start} disabled={disabled} onChange={event => { invalidatePublication(); setStart(event.target.value); setApplicationConfirmed(false) }} /></label><label>Target unit<select value={unit} disabled={disabled} onChange={event => { invalidatePublication(); setUnit(event.target.value as typeof unit); setApplicationConfirmed(false) }}><option value="">Choose unit</option><option value="lb">lb</option><option value="kg">kg</option></select></label><label><input type="checkbox" disabled={disabled || !start || !unit} checked={applicationConfirmed} onChange={event => setApplicationConfirmed(event.target.checked)} />I confirm this client's date and unit and will review all prescriptions again.</label><button disabled={disabled || !start || !unit || !applicationConfirmed} onClick={() => { const request = crypto.randomUUID(); void mutate('apply', () => api.templateApply({ ...scope, request, template: selected.template_id, expected_revision: selected.revision, expected_hash: selected.snapshot_hash, start, unit: unit as 'lb' | 'kg', confirmed: true }), request).catch(() => {}) }}>Apply as saved target draft</button><button disabled={disabled} onClick={deleteTemplate}>Delete server template</button></section>}
+    {opened && <><p>Create or edit the worksheet below, then choose Save draft above the sheet.</p><div className="ccg-draft-actions"><button disabled={disabled || !opened.record || !clean} onClick={beginReview}>Review reusable text</button><button disabled={disabled || !opened.record} onClick={deleteDraft}>Delete saved draft</button></div><fieldset className="ccg-editor" disabled={disabled} inert={disabled}><legend>Selected client worksheet</legend><CoachSheetEditorProof key={opened.mount} cycleId={opened.record?.draft_id} initialDraft={opened.record ? editorDraft(opened.record) : undefined} initialClientId={displayLabel} clientOptions={[{ id: displayLabel, name: displayLabel }]} localPersistence={false} serverClean={clean} onSaveDraft={save} onDraftChange={source => { invalidatePublication(); edits.current = source; const same = Boolean(openedRef.current?.record && sameWorksheet(source, openedRef.current.record.source)); setClean(same); if (!same) clearReview() }} /></fieldset></>}
     {publicationV5Api ? <CoachCycleGeneralV5Publication api={publicationV5Api} owner={ownerSubject} scope={scope} athleteName={athleteName} draft={opened?.record ?? null} clean={clean} version={publicationVersion} busy={busy} blocked={fatal || Boolean(pending) || Boolean(recoveryError)} blockNew={Boolean(otherPublicationPending)} isCurrent={version => publicationEpoch.current === version} runLocked={publicationAction} onPendingChange={setPublicationBlocked} onStorageFailure={() => setRecoveryError('Publication recovery storage is unavailable. No changes can be sent.')} onAccessEnded={code => fail(new CoachCycleGeneralV4Error(code))} checkAuthority={checkPublicationAuthority} onRebind={onRebind} />
       : <CoachCycleGeneralV4Publication api={publicationApi} owner={ownerSubject} scope={scope} athleteName={athleteName} draft={opened?.record ?? null} clean={clean} version={publicationVersion} busy={busy} blocked={fatal || Boolean(pending) || Boolean(recoveryError)} blockNew={Boolean(otherPublicationPending)} isCurrent={version => publicationEpoch.current === version} runLocked={publicationAction} onPendingChange={setPublicationBlocked} onStorageFailure={() => setRecoveryError('Publication recovery storage is unavailable. No changes can be sent.')} onAccessEnded={code => fail(new CoachCycleGeneralV4Error(code))} checkAuthority={checkPublicationAuthority} onRebind={onRebind} />}
     {review && <section className="ccg-review" aria-label="Reusable text review" inert={disabled}><h2>Review and edit every reusable text field</h2><p>Remove identifying names and instructions before saving. The final content hash binds this confirmation. Client, date and worksheet IDs are excluded.</p><label>Reusable cycle name<input value={review.name} onChange={event => updateReview({ ...review, name: event.target.value })} /></label>{review.days.map((day, d) => <fieldset key={day.name}><legend>{day.name}</legend>{day.exercises.map((exercise, e) => <div className="ccg-review-exercise" key={e}><label>{day.name} exercise {e + 1}<input value={exercise.name} onChange={event => { const next = structuredClone(review); next.days[d].exercises[e].name = event.target.value; updateReview(next) }} /></label>{exercise.weeks.map((week, w) => <div className="ccg-review-week" key={w}><label>Exercise {e + 1}, week {w + 1} prescription<textarea value={week.prescription} onChange={event => { const next = structuredClone(review); next.days[d].exercises[e].weeks[w].prescription = event.target.value; updateReview(next) }} /></label><label>Exercise {e + 1}, week {w + 1} instructions<textarea value={week.instructions} onChange={event => { const next = structuredClone(review); next.days[d].exercises[e].weeks[w].instructions = event.target.value; updateReview(next) }} /></label></div>)}</div>)}</fieldset>)}<p>Content hash: <code>{reviewHash || 'Computing valid content hash…'}</code></p><label><input type="checkbox" disabled={!reviewHash || disabled} checked={Boolean(reviewHash && confirmedHash === reviewHash)} onChange={event => setConfirmedHash(event.target.checked ? reviewHash : '')} />I reviewed every reusable text field and confirm this exact content hash.</label><button disabled={disabled || !reviewHash || confirmedHash !== reviewHash || !clean} onClick={() => void capture().catch(() => {})}>Save reviewed server template</button></section>}
