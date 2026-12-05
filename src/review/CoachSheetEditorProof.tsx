@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useId, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type Ref } from 'react'
+import { useCallback, useEffect, useId, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, type FocusEvent, type KeyboardEvent as ReactKeyboardEvent, type ReactNode, type Ref } from 'react'
+import { flushSync } from 'react-dom'
 import { Workbook, type WorkbookInstance } from '@fortune-sheet/react'
 import type { Cell, Sheet, Hooks } from '@fortune-sheet/core'
 import { CoachCycleInterpretationPanel } from '../CoachCycleInterpretationPanel'
@@ -124,7 +125,7 @@ function forEditor(sheets: Sheet[], zoom: number, intake: Intake, counts: Record
 /** Whitelist: the saved source changes only where an editable cell's text changed. Everything
  * else the engine reports (display borders, inactive fill, grown row heights, view zoom, column
  * drags, hydration-time cell normalisation) stays exactly as in the previous source. */
-export function savedShape(updated: Sheet[], previous: Sheet[], intake: Intake, counts: Record<string, number>, starts?: NameStarts): Sheet[] {
+export function savedShape(updated: Sheet[], previous: Sheet[], intake: Intake, counts: Record<string, number>, starts?: NameStarts, changedCells?: Set<string>): Sheet[] {
   const base = previous[0]
   if (!base) return updated
   const engine = sheetMatrix(updated[0])
@@ -138,6 +139,7 @@ export function savedShape(updated: Sheet[], previous: Sheet[], intake: Intake, 
   if (!changes.length) return previous
   const next = structuredClone(base)
   for (const [r, c, engineValue] of changes) {
+    changedCells?.add(`${r}:${c}`)
     // Store the text, never the engine's display fill: a flagged cell is painted, and keeping that
     // paint made a fixed cell stay yellow or red after its flag cleared (Joe, Nov 18).
     let value = engineValue
@@ -161,6 +163,12 @@ export function blockAt(intake: Intake, counts: Record<string, number>, row: num
 
 export type SheetFlag = { row: number; column: number; kind: 'bad' | 'missing' | 'unclear' | 'yellow'; label: string; message: string; suggestion?: string; percent?: 'ready' | 'missing'; explanation?: string; suggestedMax?: PercentMax }
 export type SheetFlags = { flags: SheetFlag[]; emptySlots: number; other: string[]; percentCells: PercentCell[]; hasPrescriptions: boolean }
+function hasProblems(check: SheetFlags) {
+  return check.flags.length + check.emptySlots + check.other.length > 0
+}
+function blocksPublish(check: SheetFlags) {
+  return hasProblems(check) && !check.flags.some(flag => flag.percent === 'ready')
+}
 type CellPosition = { row: number; column: number }
 function cellIndex(address: string): CellPosition | null {
   const match = /^([A-Z]+)([1-9]\d*)$/.exec(address)
@@ -611,12 +619,90 @@ export default function CoachSheetEditorProof({ initialDraft, cycleId, initialCl
   }
   const current = useRef<Sheet[]>(cloneSheets(previous.current?.sheets || []))
   const [check, setCheck] = useState<SheetFlags>({ flags: [], emptySlots: 0, other: [], percentCells: [], hasPrescriptions: true })
+  const pendingFlagCells = useRef(new Set<string>())
+  const sheetBlurred = useRef(false)
+  const [revealedCells, setRevealedCells] = useState(() => new Set<string>())
+  const [revealAll, setRevealAll] = useState(false)
+  const showAllFlags = !twoScreen || revealAll
+  const visibleFlags = useMemo(() => showAllFlags ? check.flags
+    : check.flags.filter(flag => revealedCells.has(`${flag.row}:${flag.column}`)), [check.flags, showAllFlags, revealedCells])
+
+  function revealEditedCells() {
+    if (!pendingFlagCells.current.size) return
+    const changed = pendingFlagCells.current
+    pendingFlagCells.current = new Set()
+    setRevealedCells(revealed => new Set([...revealed, ...changed]))
+  }
+
+  function resetRevealedCells() {
+    if (!twoScreen) return
+    pendingFlagCells.current.clear()
+    setRevealedCells(new Set())
+    setRevealAll(false)
+  }
+
+  function leaveGrid(event: FocusEvent<HTMLDivElement>) {
+    const grid = event.currentTarget, destination = event.relatedTarget
+    if (grid.contains(destination)) return
+    sheetBlurred.current = true
+    revealEditedCells()
+    const input = grid.querySelector<HTMLElement>('.luckysheet-cell-input')
+    const inputBox = input?.closest<HTMLElement>('.luckysheet-input-box')
+    const container = input?.closest<HTMLElement>('.fortune-container')
+    if (readOnly || !input || !container || inputBox?.style.zIndex !== '19') return
+
+    // Let the browser finish transferring focus. The workbook's Enter handler
+    // commits the editor through onChange and also tries to focus the cell input.
+    queueMicrotask(() => {
+      const engine = workbook.current
+      if (!engine || !input.isConnected || !grid.contains(input) || !sheetBlurred.current || inputBox.style.zIndex !== '19') return
+      const range = engine.getSelection()
+      const position = lastCell.current
+      const wasInert = input.inert
+      input.inert = true
+      try {
+        flushSync(() => {
+          // Target the workbook so the editor's own key handler can't pick a formula suggestion.
+          container.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }))
+          if (range?.length) engine.batchCallApis([{
+            name: 'setSelection',
+            // FortuneSheet normalizes this range in place inside its state updater.
+            get args() {
+              const selection = structuredClone(range)
+              if (position) Object.assign(selection[selection.length - 1], { row_focus: position.row, column_focus: position.column })
+              return [selection]
+            },
+          }])
+        })
+      } finally {
+        input.inert = wasInert
+      }
+      if (!(destination instanceof HTMLElement)) return
+      requestAnimationFrame(() => {
+        const document = grid.ownerDocument, active = document.activeElement
+        if (destination.isConnected && !grid.contains(destination) && (active === document.body || grid.contains(active))) {
+          destination.focus({ preventScroll: true })
+        }
+      })
+    })
+  }
+
+  function onGridKeyDown(event: ReactKeyboardEvent<HTMLDivElement>) {
+    if (workspace) setCardOpen(false)
+    // FortuneSheet prevents the browser's Tab action while the cell editor is open.
+    if (twoScreen && event.key === 'Tab' && event.target instanceof HTMLElement
+        && event.target.matches('.luckysheet-cell-input')
+        && event.target.closest<HTMLElement>('.luckysheet-input-box')?.style.zIndex === '19') {
+      event.stopPropagation()
+    }
+  }
+
   const loadPreviews = useMemo(() => new Map(check.percentCells.flatMap(cell => 'loads' in cell
     ? [[`${cell.row}:${cell.column}`, { raw: cell.raw, text: cell.loads.map(load => `≈ ${load.weight} ${activeIntake.unit}`).join(' · ') }] as const]
     : [])), [check.percentCells, activeIntake.unit])
-  const displayFlags = useMemo(() => new Map(check.flags.map(flag => [
+  const displayFlags = useMemo(() => new Map(visibleFlags.map(flag => [
     `${flag.row}:${flag.column}`, flag.percent === 'ready' ? percentFill : flagFill[flag.kind],
-  ])), [check.flags])
+  ])), [visibleFlags])
   const annotations = useRef({ displayFlags, loadPreviews, zoom })
   annotations.current = { displayFlags, loadPreviews, zoom }
   const annotationsKey = useMemo(() => displayFlags.size || loadPreviews.size
@@ -690,7 +776,8 @@ export default function CoachSheetEditorProof({ initialDraft, cycleId, initialCl
           },
         }),
         afterSelectionChange: (_sheet, range) => {
-          const row = range?.row?.[0], column = range?.column?.[0]
+          const row = (twoScreen ? range?.row_focus : undefined) ?? range?.row?.[0]
+          const column = (twoScreen ? range?.column_focus : undefined) ?? range?.column?.[0]
           if (row == null || column == null) return
           // Remounts after block actions report an empty selection; keep the panel on its exercise.
           const next = blockAt(activeIntake, counts, row, column)
@@ -698,7 +785,10 @@ export default function CoachSheetEditorProof({ initialDraft, cycleId, initialCl
             const sameCell = lastCell.current?.row === row && lastCell.current.column === column
             const position = { row, column }
             lastCell.current = position
-            if (twoScreen && !sameCell) setMaxSetupCell(null)
+            if (twoScreen && !sameCell) {
+              revealEditedCells()
+              setMaxSetupCell(null)
+            }
             if (!sameCell) setActiveCell(position)
             if (next) {
               setSelection(next)
@@ -769,6 +859,7 @@ export default function CoachSheetEditorProof({ initialDraft, cycleId, initialCl
     const newCounts = initialCounts(buildIntake)
     const next = generate(buildIntake, newCounts)
     clearStructureHistory()
+    resetRevealedCells()
     current.current = cloneSheets(next)
     setSheets(next)
     setCounts(newCounts)
@@ -808,6 +899,7 @@ export default function CoachSheetEditorProof({ initialDraft, cycleId, initialCl
   }
 
   function restoreStructure({ draft, intake, skipped }: StructureSnapshot, status: string) {
+    resetRevealedCells()
     setIntake(intake)
     setActiveIntake(draft.intake)
     setCounts(draft.counts)
@@ -945,6 +1037,7 @@ export default function CoachSheetEditorProof({ initialDraft, cycleId, initialCl
     const target = action === 'add' ? index + 1 : action === 'up' ? index - 1 : action === 'down' ? index + 1 : Math.min(index, nextIds.length - 1)
     const focus = action === 'add' ? { row: blockRow(day, target, 0), column: activeIntake.days.indexOf(day) * 5 + 1 } : undefined
     setSelection({ day, block: target, week: focus ? 0 : selection?.week ?? 0 })
+    resetRevealedCells()
     replaceSheet(next, `${day} exercise ${action === 'add' ? 'added' : action === 'remove' ? 'removed' : 'moved'}. All week entries stay with their exercise.`, { focus })
   }
   function blockRow(day: string, block: number, week: number) { return 2 + block * (activeIntake.weeks + 1) + week }
@@ -1032,10 +1125,12 @@ export default function CoachSheetEditorProof({ initialDraft, cycleId, initialCl
       })
       return
     }
-    const next = savedShape(updated, current.current, activeIntake, counts, starts)
+    const changedCells = twoScreen ? new Set<string>() : undefined
+    const next = savedShape(updated, current.current, activeIntake, counts, starts, changedCells)
     // Hydration, display-only and view changes return the previous source unchanged: not an edit.
     if (next === current.current) return
     if (doneWeeks.size && renameAroundDoneWeeks(next)) return
+    changedCells?.forEach(position => pendingFlagCells.current.add(position))
     // A typed name can start or end a real switch: keep the amber fill on the runs that change exercise.
     const shown = sheetMatrix(next[0])
     for (const [row, column, fill] of runFills(activeIntake, counts, starts, shown)) {
@@ -1046,6 +1141,7 @@ export default function CoachSheetEditorProof({ initialDraft, cycleId, initialCl
     }
     current.current = cloneSheets(next)
     queueMicrotask(() => {
+      if (twoScreen && sheetBlurred.current) revealEditedCells()
       clearStructureHistory()
       setDirty(true)
       setReview(null)
@@ -1053,10 +1149,9 @@ export default function CoachSheetEditorProof({ initialDraft, cycleId, initialCl
       setSourceRevision(value => value + 1)
     })
     queueMicrotask(() => growRows(next[0]))
-  }, [activeIntake, counts, starts, doneWeeks, blockIds, switches, readOnly]) // eslint-disable-line react-hooks/exhaustive-deps
+  }, [activeIntake, counts, starts, doneWeeks, blockIds, switches, readOnly, twoScreen]) // eslint-disable-line react-hooks/exhaustive-deps
 
-  // Workspace: check the sheet every time an edit lands (the engine reports edits when the coach
-  // leaves a cell) and paint what can't be read. Paint is display-only: savedShape ignores fills.
+  // Check every committed edit, even when the resulting flags are still hidden.
   const latestFlags = useRef(check.flags)
   latestFlags.current = check.flags
   const painted = useRef(new Map<string, string>())
@@ -1107,17 +1202,19 @@ export default function CoachSheetEditorProof({ initialDraft, cycleId, initialCl
       }])
     } catch { /* Navigation never blocks editing. */ }
   }
-  const problemCount = check.flags.length + check.emptySlots + check.other.length
-  const readyCount = check.flags.filter(flag => flag.percent === 'ready').length
-  const missingMaxCount = check.flags.filter(flag => flag.percent === 'missing').length
+  const visibleEmptySlots = showAllFlags ? check.emptySlots : 0
+  const visibleOther = showAllFlags ? check.other : []
+  const problemCount = visibleFlags.length + visibleEmptySlots + visibleOther.length
+  const readyCount = visibleFlags.filter(flag => flag.percent === 'ready').length
+  const missingMaxCount = visibleFlags.filter(flag => flag.percent === 'missing').length
   const otherCount = problemCount - readyCount - missingMaxCount
   const percentHeader = twoScreen
     ? [readyCount > 0 && `${readyCount} ready to convert`, missingMaxCount > 0 && `${missingMaxCount} ${missingMaxCount === 1 ? 'needs' : 'need'} a max`, otherCount > 0 && `${otherCount} other`].filter(Boolean).join(' · ')
     : `${readyCount} ready to convert · ${missingMaxCount} need a max${otherCount ? ` · ${otherCount} other` : ''}`
-  const publishBlocked = workspace && problemCount > 0 && readyCount === 0
+  const publishBlocked = workspace && blocksPublish(check)
   // Toolbar explanation: the flag on the selected cell, else the first flag in the selected exercise.
   const activeBlock = activeCell ? blockAt(activeIntake, counts, activeCell.row, activeCell.column) : null
-  const focusFlag = activeCell ? check.flags.find(flag => flag.row === activeCell.row && flag.column === activeCell.column)
+  const focusFlag = activeCell ? visibleFlags.find(flag => flag.row === activeCell.row && flag.column === activeCell.column)
     ?? (!twoScreen && activeBlock ? check.flags.find(flag => { const block = blockAt(activeIntake, counts, flag.row, flag.column); return block?.day === activeBlock.day && block.block === activeBlock.block }) : undefined) : undefined
 
   function changeZoom(direction: -1 | 1) {
@@ -1241,10 +1338,23 @@ export default function CoachSheetEditorProof({ initialDraft, cycleId, initialCl
 
   async function publish() {
     if (readOnly || !sheets || publishing || saving || (twoScreen && publishBusy) || !onPublishReady) return
-    if (workspace && percentMaxes && onConvertPercent) {
+    const revealSendProblems = (latest: SheetFlags) => {
+      setCheck(latest)
+      setRevealAll(true)
+      const first = latest.flags[0]
+      if (first) goToCell(first.row, first.column)
+    }
+    if (workspace && (twoScreen || percentMaxes && onConvertPercent)) {
       const latest = readCheck()
-      if (latest.percentCells.some(cell => 'loads' in cell)) { openConvert(latest.percentCells); return }
-      if (latest.percentCells.length > 0) { setCheck(latest); return }
+      if (twoScreen) {
+        if (hasProblems(latest)) revealSendProblems(latest)
+        // This check used to disable Send. Run it before saving or requesting a preview.
+        if (blocksPublish(latest)) return
+      }
+      if (percentMaxes && onConvertPercent) {
+        if (latest.percentCells.some(cell => 'loads' in cell)) { openConvert(latest.percentCells); return }
+        if (latest.percentCells.length > 0) { setCheck(latest); return }
+      }
     }
     setPublishing(true)
     try {
@@ -1252,7 +1362,11 @@ export default function CoachSheetEditorProof({ initialDraft, cycleId, initialCl
       if (workspace) {
         const latest = readCheck()
         setCheck(latest)
-        if (latest.flags.length + latest.emptySlots + latest.other.length) { setMessage('Fix the highlighted cells, then publish.'); return }
+        if (hasProblems(latest)) {
+          if (twoScreen) revealSendProblems(latest)
+          else setMessage('Fix the highlighted cells, then publish.')
+          return
+        }
         setMessage('')
         onPublishReady()
         return
@@ -1286,7 +1400,7 @@ export default function CoachSheetEditorProof({ initialDraft, cycleId, initialCl
   const unsaved = localPersistence || serverClean === undefined ? dirty : !serverClean
   const hasSheet = Boolean(sheets)
   const hasPercentCells = check.percentCells.length > 0
-  const canPublish = Boolean(onPublishReady) && !publishBlocked && !readOnly
+  const canPublish = Boolean(onPublishReady) && (twoScreen || !publishBlocked) && !readOnly
   useImperativeHandle(twoScreen ? toolbarRef : undefined, () => ({
     openSettings: ({ focusName } = {}) => {
       if (!sheets || readOnly) return
@@ -1381,7 +1495,8 @@ export default function CoachSheetEditorProof({ initialDraft, cycleId, initialCl
     </aside>
   }
 
-  const listedFlags = twoScreen ? check.flags.filter(flag => flag.percent !== 'missing') : check.flags
+  const listedFlags = twoScreen ? visibleFlags.filter(flag => flag.percent !== 'missing') : visibleFlags
+  const showPercentHeader = showAllFlags ? check.percentCells.length > 0 : readyCount + missingMaxCount > 0
   const showIntake = !readOnly && (!workspace || !sheets || settingsOpen)
   const hint = twoScreen ? <>
     {focusFlag && selectedFlagHelp(focusFlag)}
@@ -1391,7 +1506,9 @@ export default function CoachSheetEditorProof({ initialDraft, cycleId, initialCl
     </div>
   </> : focusFlag ? <FlagExplanation flag={focusFlag} onGo={() => goToCell(focusFlag.row, focusFlag.column)} /> : <span className="cse-hint">Prescriptions: sets x reps @ load or RPE, e.g. 3x8 @ 225, 3x8 @ 7, 3x12 each @ 5 lb, 1x8+ or AMRAP. @ 10 or less is RPE; add lb or kg for a light weight. SKIP leaves a week out. Red = can't read, yellow = empty or unclear. Click an exercise name for past weights.{check.flags.length > 0 && ' Select a red or yellow cell to see why.'}</span>
   const Page = twoScreen && onBuildDraft ? 'div' : 'main'
-  const grid = sheets && <div className="cse-grid" ref={gridRef} aria-label="Coach spreadsheet editor" onKeyDownCapture={workspace ? () => setCardOpen(false) : undefined}><Workbook key={revision} ref={workbook} data={editorSheets} defaultFontSize={16} showSheetTabs={false} showToolbar={false} {...(readOnly ? { allowEdit: false } : {})} showFormulaBar={false} addRows={0} cellContextMenu={readOnly ? ['copy'] : ['copy', 'paste']} headerContextMenu={[]} sheetTabContextMenu={[]} hooks={editorHooks} onChange={acceptChange}/></div>
+  const grid = sheets && <div className="cse-grid" ref={gridRef} aria-label="Coach spreadsheet editor"
+    onFocus={twoScreen ? () => { sheetBlurred.current = false } : undefined} onBlur={twoScreen ? leaveGrid : undefined}
+    onKeyDownCapture={workspace || twoScreen ? onGridKeyDown : undefined}><Workbook key={revision} ref={workbook} data={editorSheets} defaultFontSize={16} showSheetTabs={false} showToolbar={false} {...(readOnly ? { allowEdit: false } : {})} showFormulaBar={false} addRows={0} cellContextMenu={readOnly ? ['copy'] : ['copy', 'paste']} headerContextMenu={[]} sheetTabContextMenu={[]} hooks={editorHooks} onChange={acceptChange}/></div>
   return <Page className={workspace ? 'cse-page cse-page-workspace' : 'cse-page'}>
     {confirmDialog}
     {!workspace && <header className="cse-top"><span>UNRACK <b>COACH</b></span><span>{localPersistence ? 'LOCAL REVIEW · EMBEDDED SPREADSHEET PROOF' : 'TRAINING CYCLE BUILDER'}</span></header>}
@@ -1446,14 +1563,14 @@ export default function CoachSheetEditorProof({ initialDraft, cycleId, initialCl
         ? <div className="cse-workspace-meta"><button className="cse-settings-toggle" aria-expanded={settingsOpen} onClick={() => setSettingsOpen(value => !value)}>Cycle details</button><span>{activeIntake.weeks} {activeIntake.weeks === 1 ? 'week' : 'weeks'} · {activeIntake.days.map(day => day.slice(0, 3)).join(', ')} · {activeIntake.unit}</span>{activeIntake.days.length > 1 && <span className="cse-day-jump" role="group" aria-label="Go to day">Go to {activeIntake.days.map((day, index) => <button key={day} onClick={() => jumpToDay(index)}>{day.slice(0, 3)}</button>)}</span>}{hint}</div>
         : <div><p className="cse-kicker">WORKSHEET</p><h2>{activeIntake.name}</h2><span>{activeIntake.weeks} weeks · {activeIntake.days.join(', ')} · {activeIntake.unit}</span></div>}<div className="cse-actions"><div className="cse-zoom" aria-label="Spreadsheet zoom"><button aria-label="Zoom out" disabled={zoom <= 0.5} onClick={() => changeZoom(-1)}>−</button><span>{Math.round(zoom * 100)}%</span><button aria-label="Zoom in" disabled={zoom >= 1.5} onClick={() => changeZoom(1)}>+</button></div><span className="cse-divider" aria-hidden="true" /><button onClick={() => void save()} disabled={saving || !localPersistence && !onSaveDraft}>{saving ? 'Saving…' : 'Save draft'}</button>{workspace && percentMaxes && onConvertPercent && <button disabled={saving || publishing || publishBusy || !check.percentCells.length} onClick={() => openConvert()}>{percentConversionLabel(activeIntake.unit)}</button>}{!(workspace && onPublishReady) && <button className={onPublishReady ? undefined : 'cse-primary'} onClick={() => reviewInterpretation()}>Review cycle</button>}{onPublishReady && <button className="cse-primary" disabled={publishing || saving || publishBusy || publishBlocked} title={publishBlocked ? 'Fix the highlighted cells to publish' : undefined} onClick={() => void publish()}>{publishing || publishBusy ? 'Publishing…' : 'Publish'}</button>}</div></div>}
       {workspace && problemCount > 0 && <div className="cse-flags" role="region" aria-label="Cells to fix">
-        <strong>{check.percentCells.length > 0 ? percentHeader : problemCount === 1 ? '1 thing to fix before publishing' : `${problemCount} things to fix before publishing`}</strong>
+        <strong>{showPercentHeader ? percentHeader : problemCount === 1 ? '1 thing to fix before publishing' : `${problemCount} things to fix before publishing`}</strong>
         <ul>{listedFlags.slice(0, 8).map(flag => <li key={`${flag.row}:${flag.column}`}>
           <button className={`cse-flag ${flagClassName(flag)}`} title={twoScreen ? undefined : flag.message} onClick={() => goToCell(flag.row, flag.column)}>
             <b>{flag.label}{flag.percent && !twoScreen ? ':' : ''}</b> {!twoScreen && flag.message}
           </button></li>)}
           {listedFlags.length > 8 && <li className="cse-flag-more">+{listedFlags.length - 8} more highlighted in the sheet</li>}
-          {check.emptySlots > 0 && <li className="cse-flag-more">{check.emptySlots === 1 ? '1 exercise slot is empty' : `${check.emptySlots} exercise slots are empty`}: fill it in or remove it from the exercise card.</li>}
-          {check.other.map(message => <li key={message} className="cse-flag-more">{message}</li>)}</ul>
+          {visibleEmptySlots > 0 && <li className="cse-flag-more">{visibleEmptySlots === 1 ? '1 exercise slot is empty' : `${visibleEmptySlots} exercise slots are empty`}: fill it in or remove it from the exercise card.</li>}
+          {visibleOther.map(message => <li key={message} className="cse-flag-more">{message}</li>)}</ul>
       </div>}
       {twoScreen && !readOnly && message && ![
         'Saved draft reopened from Coach storage.', 'Saved draft reopened from this browser.',

@@ -7,13 +7,49 @@
   margin-bottom: 12px;
 }
 .ccb-header h1 { margin: 0; font-size: 28px; }
-.ccb-cycle-strip, .ccb-toolbar, .ccb-tool-group {
+.ccb-cycle-strip, .ccb-cycle-cards:not([hidden]), .ccb-toolbar, .ccb-tool-group {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   gap: 6px;
 }
-.ccb-cycle-strip { align-items: stretch; }
+.ccb-cycle-strip, .ccb-cycle-cards:not([hidden]) { align-items: stretch; }
+.ccb-cycle-strip-ready { flex: 1 1 520px; min-width: 0; flex-direction: column; }
+.ccb-cycle-strip-row { display: flex; align-items: center; justify-content: flex-end; gap: 8px; }
+
+.ccb-header:has(> .ccb-cycle-strip-ready > .ccb-cycle-strip-row > [aria-expanded="true"]) {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+
+  > h1 {
+    grid-area: 1 / 1;
+    overflow-wrap: anywhere;
+    z-index: 1;
+  }
+  > .ccb-cycle-strip-ready {
+    /* Share the header rows while keeping the toggle and cards in the Cycles nav. */
+    display: grid;
+    grid-area: 1 / 1 / span 2 / -1;
+    grid-template: subgrid / subgrid;
+    gap: inherit;
+    align-self: stretch;
+
+    > .ccb-cycle-strip-row { grid-area: 1 / 2; align-self: end; }
+    > .ccb-cycle-cards { grid-area: 2 / 1 / auto / -1; }
+  }
+  > .ccd-note { grid-column: 1 / -1; }
+}
+
+.ccb-cycle-summary {
+  flex: 1;
+  margin: 0;
+  color: var(--text-muted);
+  font-size: 13px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.ccb-cycle-strip-row button { flex: none; min-height: 30px; padding: 4px 8px; }
 .ccb-cycle-strip button, .ccb-toolbar button {
   border: 1px solid var(--border);
   background: var(--surface);

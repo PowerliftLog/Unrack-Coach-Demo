@@ -47,7 +47,6 @@ export function CoachBuilderToolbar({ sheet, state, status, sendChanges, busy, s
         </button>}
         <button type="button" disabled={!state || working || saveBlocked} onClick={() => void sheet.current?.save()}>{state?.saving ? 'Saving…' : 'Save'}</button>
         <button type="button" className="ccb-primary" disabled={!state?.canPublish || working || saveBlocked}
-          title={state?.publishBlocked ? 'Fix the highlighted cells to send' : undefined}
           onClick={() => void sheet.current?.publish()}>{state?.publishing ? 'Sending…' : sendChanges ? 'Send changes' : 'Send to phone'}</button>
       </>}
     </div>
