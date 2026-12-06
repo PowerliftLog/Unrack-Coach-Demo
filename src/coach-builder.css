@@ -88,11 +88,52 @@
   background: var(--surface);
 }
 .ccb-toolbar button { min-height: 30px; padding: 4px 8px; }
-.ccb-tool-group:not(:last-child) { padding-right: 8px; border-right: 1px solid var(--border); }
+.ccb-tool-group:not(.ccb-tool-end) { padding-right: 8px; border-right: 1px solid var(--border); }
 .ccb-tool-end { margin-left: auto; }
 .ccb-toolbar button[aria-expanded="true"], .ccb-toolbar button[aria-pressed="true"] { border-color: var(--accent); }
 .ccb-toolbar .ccb-primary { background: var(--accent); border-color: var(--accent); color: var(--surface); font-weight: 600; }
 .ccb-save-status { color: var(--text-muted); font-size: 12px; white-space: nowrap; }
+.ccb-publish-status { flex: 0 0 100%; margin: 0; color: var(--text-muted); font-size: 14px; }
+.ccb-publish-status:empty { position: absolute; }
+.ccb-publish-progress {
+  position: absolute;
+  inset: auto 0 0;
+  height: 3px;
+  overflow: hidden;
+  border-radius: 0 0 7px 7px;
+  background: var(--accent-soft);
+}
+.ccb-publish-progress::before {
+  content: '';
+  display: block;
+  width: 30%;
+  height: 100%;
+  background: var(--accent);
+  animation: ccb-publish-slide 1.4s ease-in-out infinite;
+}
+.ccb-publish-spinner {
+  display: inline-block;
+  width: 12px;
+  height: 12px;
+  margin-inline-end: 6px;
+  vertical-align: -1px;
+  border: 2px solid var(--surface);
+  border-inline-end-color: transparent;
+  border-radius: 50%;
+  animation: ccb-publish-spin .8s linear infinite;
+}
+@keyframes ccb-publish-slide {
+  from { transform: translateX(-100%); }
+  to { transform: translateX(334%); }
+}
+@keyframes ccb-publish-spin {
+  to { transform: rotate(1turn); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .ccb-publish-progress { background: transparent; }
+  .ccb-publish-progress::before { width: 100%; opacity: .45; animation: none; }
+  .ccb-publish-spinner { animation: none; }
+}
 .ccb-queued-card { display: grid; gap: 4px; align-self: flex-start; }
 .ccb-queued-action { justify-self: start; font-size: 12px; }
 .ccb-publication-notices:empty { display: none; }

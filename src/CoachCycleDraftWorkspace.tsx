@@ -1,5 +1,5 @@
 import { CoachLibraryTemplateError, type CoachLibraryTemplateApi, type CoachLibraryTemplateRecord, type CoachLibraryTemplateSaveInput } from './lib/coach-library-template-api'
-import CoachExcelNextCyclePreview, { type NextCycleActions, type NextCycleSent } from './CoachExcelNextCyclePreview'
+import CoachExcelNextCyclePreview, { type NextCycleActions, type NextCycleSent, type NextCycleWork } from './CoachExcelNextCyclePreview'
 import { readNextCycleRecovery, nextCycleRecoveryKey } from './coach-excel-next-cycle-recovery'
 import { coachExcelBetaPublicationRecoveryKey, readCoachExcelBetaPublicationRecovery, COACH_EXCEL_BETA_RECOVERY_CHANGED } from './coach-excel-publication-recovery'
 import type { createCoachExcelPublishApi } from './lib/coach-excel-publish-api'
@@ -508,9 +508,9 @@ function DraftWorkspace({ excelBetaReview, workoutResetApi, api, excelPublishApi
   const runningRequest = useRef<CoachCycleRunningUpdateInput | null>(null)
   const runningPublish = useRef<Promise<void> | null>(null)
   const runningRefreshes = useRef(new Set<Promise<boolean>>())
-  const [updatingRunning, setUpdatingRunning] = useState(false)
+  const [runningWork, setRunningWork] = useState<NextCycleWork>(null)
   const [refreshingRunning, setRefreshingRunning] = useState(false)
-  const runningBusy = updatingRunning || refreshingRunning
+  const runningBusy = runningWork !== null || refreshingRunning
   const [resetRefreshFailed, setResetRefreshFailed] = useState(false)
   const runningApi = excelBetaReview?.nextCycleApi?.runningState && excelBetaReview.nextCycleApi.runningUpdate ? excelBetaReview.nextCycleApi : null
   /** Read the exact draft link, with null reserved for an unavailable check. */
@@ -1097,7 +1097,7 @@ function DraftWorkspace({ excelBetaReview, workoutResetApi, api, excelPublishApi
     const retained = runningRequest.current
     const retry = retained?.draft === current.id && (retryOnly || retained.expected_revision === current.revision)
     if (retryOnly && !retry) return
-    setUpdatingRunning(true); setPublished(''); note('Checking what the athlete has done…')
+    setRunningWork('checking'); setPublished(''); note('Checking what the athlete has done…')
     try {
       const checked = await readRunningState(current.id)
       if (!alive.current) return
@@ -1146,8 +1146,10 @@ function DraftWorkspace({ excelBetaReview, workoutResetApi, api, excelPublishApi
             expected_done: fresh.done.map(row => [row.week, row.weekday] as [number, number]), expected_gate_epoch: excelBetaReview.gateEpoch }
       runningRequest.current = input
       note('Publishing the update…')
+      setRunningWork('publishing')
       const result = await api2.runningUpdate(input)
       if (!alive.current) return
+      setRunningWork('checking')
       runningRequest.current = null
       setRunningUnconfirmed(false)
       if (twoScreen) {
@@ -1168,6 +1170,7 @@ function DraftWorkspace({ excelBetaReview, workoutResetApi, api, excelPublishApi
       }
     } catch (error) {
       if (!alive.current) return
+      setRunningWork('checking')
       setRunningUnconfirmed(false)
       if (error instanceof CoachExcelNextCycleError) {
         if (error.code === 'session_expired' || error.code === 'access_denied') { runningRequest.current = null; setFatal(true); return }
@@ -1188,19 +1191,20 @@ function DraftWorkspace({ excelBetaReview, workoutResetApi, api, excelPublishApi
       }
       runningRequest.current = null
       setMessage('The update could not be published. Nothing changed. Try again.')
-    } finally { if (alive.current) setUpdatingRunning(false) }
+    } finally { if (alive.current) setRunningWork(null) }
   }
   const [publishRequest, setPublishRequest] = useState(0)
-  const [publishBusy, setPublishBusy] = useState(false)
+  const [publishWork, setPublishWork] = useState<NextCycleWork>(null)
+  const publishBusy = publishWork !== null
   const nextCycleWork = useRef<{ done: Promise<void>; finish(): void } | null>(null)
-  const publishBusyChanged = useCallback((active: boolean) => {
-    setPublishBusy(active)
+  const publishBusyChanged = useCallback((work: NextCycleWork) => {
+    setPublishWork(work)
     // The preview owns the publish request and reports when its work settles.
-    if (active && !nextCycleWork.current) {
+    if (work && !nextCycleWork.current) {
       let finish!: () => void
       const done = new Promise<void>(resolve => { finish = resolve })
       nextCycleWork.current = { done, finish }
-    } else if (!active) {
+    } else if (!work) {
       nextCycleWork.current?.finish()
       nextCycleWork.current = null
     }
@@ -1432,6 +1436,7 @@ function DraftWorkspace({ excelBetaReview, workoutResetApi, api, excelPublishApi
     {twoScreen && <CoachBuilderToolbar sheet={sheet} state={toolbarState}
       autosaving={autosaving || Boolean(toolbarState?.dirty && !blocked && !saveFailed)} saveFailed={saveFailed && !blocked} savedAt={opened?.savedAt}
       onRetrySave={() => void flushAutosave()} published={alreadyPublished}
+      publishingTo={publishWork === 'publishing' || runningWork === 'publishing' ? athleteName : undefined}
       busy={loading || busy || publishBusy || runningBusy} saveBlocked={blocked || fatal || saveFailed || hasTemplatePending || betaPublicationPending || runningUnconfirmed || Boolean(betaRecoveryError)}
       onLibrary={libraryClients ? () => setLibrary(true) : undefined}
       onCopy={opened?.previous ? () => copyFromLibrary(opened.previous!, athleteName) : undefined} />}

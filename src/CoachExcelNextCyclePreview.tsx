@@ -10,6 +10,7 @@ import type { CoachCycleDraftRecord } from './lib/coach-cycle-draft-api'
 import type { Queued } from './lib/cycle-send-state'
 
 export type NextCycleActions = { requestCancel(queue: Queued): void }
+export type NextCycleWork = 'checking' | 'publishing' | null
 export type NextCycleSent = {
   draft: string; revision: number; name: string; start?: string; status: 'pending' | 'activated'; remaining: number
 }
@@ -38,7 +39,7 @@ type Props = {
   /** One-click publish (Joe, Nov 16 review 3): publish right after the auto preview when it is publishable. */
   autoPublish?: boolean
   inline?: InlinePublish
-  onBusyChange?(busy: boolean): void
+  onBusyChange?(work: NextCycleWork): void
   /** Something needs the coach (an error, a replace confirmation or an unconfirmed publish). */
   onNeedsAttention?(): void
   onPublished?(message: string): void
@@ -82,7 +83,8 @@ function NextCyclePreview({ api, gateEpoch, athleteName, currentProgram, input, 
   const [queued, setQueued] = useState<{ id: string; version: number } | null>(null)
   // Joe, Nov 16: no confirm checkbox; the dated preview plus one Publish button is the check.
   const [, setConfirmed] = useState(false), [ready, setReady] = useState(false)
-  const [busy, setBusy] = useState(false), busyRef = useRef(false)
+  const [work, setWork] = useState<NextCycleWork>(null), busyRef = useRef(false)
+  const busy = work !== null
   const [error, setError] = useState(''), [notice, setNotice] = useState(''), [recoveryError, setRecoveryError] = useState('')
   const [sendRetry, setSendRetry] = useState<{ epoch: number; index: number; sendAfterPreview: boolean } | null>(null)
   const [checkedRequest, setCheckedRequest] = useState<string | null>(null)
@@ -100,7 +102,7 @@ function NextCyclePreview({ api, gateEpoch, athleteName, currentProgram, input, 
   }
   async function coordinated(action: () => Promise<unknown>, wait = false) {
     if (busyRef.current) return
-    busyRef.current = true; setBusy(true); setError(''); setSendRetry(null)
+    busyRef.current = true; setWork('checking'); setError(''); setSendRetry(null)
     if (sendRetry) setPage(null)
     try {
       if (typeof navigator.locks?.request !== 'function') throw new Error('This browser cannot safely coordinate publication recovery across tabs.')
@@ -113,7 +115,7 @@ function NextCyclePreview({ api, gateEpoch, athleteName, currentProgram, input, 
       if (isAccessError(cause)) { setPage(null); setStatus(null); setQueued(null); onAccessEnded(cause.code === 'access_denied'); return }
       if (cause instanceof CoachExcelNextCycleError && cause.code === 'conflict' && ['excel_preview_revision_stale', 'excel_preview_source_integrity'].includes(cause.reason ?? '')) onConflict()
       setError(cause instanceof Error ? cause.message : 'The server response could not be confirmed.')
-    } finally { busyRef.current = false; if (alive.current) setBusy(false) }
+    } finally { busyRef.current = false; if (alive.current) setWork(null) }
   }
   function announceInline(saved: NextCycleRecovery, status: 'pending' | 'activated' | 'cancelled', remaining: number) {
     inline?.onQueueChange()
@@ -204,7 +206,7 @@ function NextCyclePreview({ api, gateEpoch, athleteName, currentProgram, input, 
   const retrySend = sendRetry?.epoch === generation.current && !unknown ? sendRetry : null
   const attention = !busy && Boolean(error || retrySend || recoveryError || dialog || unknown)
   const latestHandlers = useRef({ onBusyChange, onNeedsAttention }); latestHandlers.current = { onBusyChange, onNeedsAttention }
-  useEffect(() => { latestHandlers.current.onBusyChange?.(busy) }, [busy])
+  useEffect(() => { latestHandlers.current.onBusyChange?.(work) }, [work])
   useEffect(() => { if (attention) latestHandlers.current.onNeedsAttention?.() }, [attention])
   async function preview(index = 0, previous = page): Promise<CoachExcelNextCyclePreviewPage | null> {
     if (disabled || recoveryOnly || recordRef.current && !recordRef.current.resolved) return null
@@ -296,16 +298,21 @@ function NextCyclePreview({ api, gateEpoch, athleteName, currentProgram, input, 
     const previouslyUncertain = retry && !original.rejected
     const epoch = generation.current
     setCheckedRequest(null); setAbandonable(false); rejectedRetry.current = null; setConfirmed(false); setDialog(null); setNotice('')
+    async function send() {
+      setWork('publishing')
+      try { return await api.publish(original.input) }
+      finally { if (alive.current) setWork('checking') }
+    }
     let needsStatus = retry
     try {
       // A serialization retry always checks the exact original request first.
       let result
-      try { result = await api.publish(original.input) }
+      try { result = await send() }
       catch (cause) {
         if (!(cause instanceof CoachExcelNextCycleError) || cause.code !== 'retryable') throw cause
         needsStatus = true
         if (await checkStatus(original)) return
-        result = await api.publish(original.input)
+        result = await send()
       }
       if (!alive.current) return
       retain({ ...original, queueId: result.queue_id, resolved: true }, original.input.request_id)
@@ -439,7 +446,8 @@ function NextCyclePreview({ api, gateEpoch, athleteName, currentProgram, input, 
     {!recoveryOnly && input.draft && <><p>What was sent to the phone, and anything that needs you.</p>
       <button disabled={disabled || busy || unknown || !ready || Boolean(recoveryError)} onClick={() => void coordinated(() => reviewForPublish(0, null))}>Preview</button>
       {disabled && <p>Save the worksheet to preview it.</p>}</>}</>}
-    {busy && <p role="status">Checking the saved cycle…</p>}
+    {work === 'checking' && <p role="status">Checking the saved cycle…</p>}
+    {work === 'publishing' && !inline && <p role="status" aria-live="polite">Publishing to {athleteName}… this can take a few seconds.</p>}
     {error && <p role="alert">{error}</p>}
     {recoveryError && <><p role="alert">{recoveryError}</p>{inline && <button type="button" disabled={busy} onClick={() => loadRecovery(true)}>Retry recovery</button>}</>}
     {retrySend && <div className="ccd-actions">

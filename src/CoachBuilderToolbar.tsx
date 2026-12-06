@@ -8,7 +8,7 @@ export const BUILDER_LOAD_TOOLS_VISIBLE = false
 
 const savedTime = new Intl.DateTimeFormat('en-US', { hour: 'numeric', minute: '2-digit' })
 
-export function CoachBuilderToolbar({ sheet, state, savedAt, autosaving, saveFailed, onRetrySave, published, busy, saveBlocked, templateMode = false, onLibrary, onCopy }: {
+export function CoachBuilderToolbar({ sheet, state, savedAt, autosaving, saveFailed, onRetrySave, published, publishingTo, busy, saveBlocked, templateMode = false, onLibrary, onCopy }: {
   sheet: RefObject<CoachSheetActions | null>
   state: CoachSheetToolbarState | null
   savedAt?: string
@@ -16,13 +16,15 @@ export function CoachBuilderToolbar({ sheet, state, savedAt, autosaving, saveFai
   saveFailed?: boolean
   onRetrySave(): void
   published?: boolean
+  publishingTo?: string
   busy: boolean
   saveBlocked?: boolean
   templateMode?: boolean
   onLibrary?: () => void
   onCopy?: () => void
 }) {
-  const working = busy || state?.saving || state?.publishing
+  const publishing = publishingTo !== undefined
+  const working = busy || publishing || state?.saving || state?.publishing
   const copyMode = Boolean(onCopy)
   return <div className="ccb-toolbar" role="group" aria-label="Builder actions">
     <div className="ccb-tool-group">
@@ -47,8 +49,14 @@ export function CoachBuilderToolbar({ sheet, state, savedAt, autosaving, saveFai
         <span className="ccb-save-status" role="status">{autosaving ? 'Saving…' : saveFailed ? "Couldn't save · " : savedAt ? `Saved ${savedTime.format(new Date(savedAt))}` : ''}</span>
         {saveFailed && !autosaving && <button type="button" disabled={working} onClick={onRetrySave}>Retry</button>}
         {!templateMode && <button type="button" className="ccb-primary" disabled={!state?.canPublish || working || saveBlocked || published}
-          onClick={() => void sheet.current?.publish()}>{published ? 'Published ✓' : 'Publish'}</button>}
+          onClick={() => void sheet.current?.publish()}>
+          {publishing ? <><span className="ccb-publish-spinner" aria-hidden="true" />Publishing…</> : published ? 'Published ✓' : 'Publish'}
+        </button>}
       </>}
     </div>
+    <p className="ccb-publish-status" role={publishing ? 'status' : undefined} aria-live="polite">
+      {publishing ? `Publishing to ${publishingTo}… this can take a few seconds.` : null}
+    </p>
+    {publishing && <div className="ccb-publish-progress" role="progressbar" aria-label="Publishing cycle" />}
   </div>
 }
