@@ -460,6 +460,7 @@ function Phase55Dashboard({ cycleExcelBetaReview, cycleGeneralV4Api, cycleGenera
           erasedAthleteDraftApi={api} libraryClients={clients.map(item => ({ id: item.athlete_id, name: item.roster_name }))}
           {...(inShell ? {
             layout: 'two-screen' as const, navigationRef: shellBuilder,
+            onConnectApp: pairingApi ? () => setPairingFor({ athleteId: target.athlete, athleteName: target.name }) : undefined,
             libraryTemplateApi, onEditLibraryTemplate: editLibraryTemplate,
             initialDraftId: newShellDraft.current?.gym === gym && newShellDraft.current.athlete === target.athlete ? newShellDraft.current.id : undefined,
           } : {})} today={today} onBack={onBack} />

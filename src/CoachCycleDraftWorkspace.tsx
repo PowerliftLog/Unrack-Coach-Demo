@@ -56,6 +56,7 @@ export type CoachCycleDraftWorkspaceProps = {
   gym: string
   athlete: string
   athleteName: string
+  onConnectApp?: () => void
   currentProgram?: { id: string; name: string; startOn?: string | null; endOn?: string | null } | null
   /** Read each listed draft once to show its cycle name, weeks and start date in the cycle picker. */
   draftNames?: boolean
@@ -387,7 +388,7 @@ export function CoachLibraryTemplateWorkspace({ api, draftApi, template, gym, cl
 export default function CoachCycleDraftWorkspace(props: CoachCycleDraftWorkspaceProps) {
   return <DraftWorkspace key={`${props.ownerSubject}:${props.gym}:${props.athlete}`} {...props} />
 }
-function DraftWorkspace({ excelBetaReview, workoutResetApi, api, excelPublishApi, excelPreviewApi, templateApi, publishPreviewApi, commitV2Api, openPending, previewV2Api, previewV2AdmissionVersion, ownerSubject, gym, athlete, athleteName, currentProgram, athleteHistory, getProgrammingMaxesV1, saveProgrammingMaxV1, getAthleteTrackingV1, draftNames = false, autoOpen = false, openProgram = null, libraryClients, erasedAthleteDraftApi, layout, today, initialDraftId, navigationRef, onBack, libraryTemplateApi, onEditLibraryTemplate }: CoachCycleDraftWorkspaceProps) {
+function DraftWorkspace({ excelBetaReview, workoutResetApi, api, excelPublishApi, excelPreviewApi, templateApi, publishPreviewApi, commitV2Api, openPending, previewV2Api, previewV2AdmissionVersion, ownerSubject, gym, athlete, athleteName, onConnectApp, currentProgram, athleteHistory, getProgrammingMaxesV1, saveProgrammingMaxV1, getAthleteTrackingV1, draftNames = false, autoOpen = false, openProgram = null, libraryClients, erasedAthleteDraftApi, layout, today, initialDraftId, navigationRef, onBack, libraryTemplateApi, onEditLibraryTemplate }: CoachCycleDraftWorkspaceProps) {
   const twoScreen = layout === 'two-screen'
   const sheet = useRef<CoachSheetActions>(null)
   const [toolbarState, setToolbarState] = useState<CoachSheetToolbarState | null>(null)
@@ -1402,6 +1403,7 @@ function DraftWorkspace({ excelBetaReview, workoutResetApi, api, excelPublishApi
       <h1>{athleteName}</h1>
       <CoachCycleStrip cycles={cycles} running={stripRunning} progress={progress} today={today} queued={queued} loading={loading} selected={selectedCycle} attempted={attemptedCycle}
         disabled={loading || busy && !autosaving || publishBusy || runningBusy} onSelect={selectCycle}
+        headerAction={onConnectApp && <button type="button" className="button outline" onClick={onConnectApp}>Connect app</button>}
         queuedAction={queued?.draft_id && nextCycle && <button type="button" className="ccb-queued-action"
           disabled={busy || publishBusy || runningBusy || betaPublicationPending || runningUnconfirmed || Boolean(betaRecoveryError)}
           onClick={() => nextCycleActions.current?.requestCancel(queued)}>Cancel queued program</button>}

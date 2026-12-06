@@ -17,7 +17,7 @@
 .ccb-cycle-strip-ready { flex: 1 1 520px; min-width: 0; flex-direction: column; }
 .ccb-cycle-strip-row { display: flex; align-items: center; justify-content: flex-end; gap: 8px; }
 
-.ccb-header:has(> .ccb-cycle-strip-ready > .ccb-cycle-strip-row > [aria-expanded="true"]) {
+.ccb-header:has(> .ccb-cycle-strip-expanded) {
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;
 
@@ -27,7 +27,7 @@
     z-index: 1;
   }
   > .ccb-cycle-strip-ready {
-    /* Share the header rows while keeping the toggle and cards in the Cycles nav. */
+    /* Share the header rows while keeping the controls and cards in the Cycles nav. */
     display: grid;
     grid-area: 1 / 1 / span 2 / -1;
     grid-template: subgrid / subgrid;

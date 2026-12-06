@@ -133,7 +133,7 @@ function runningCycleDetail(running: Running, progress: ReturnType<typeof runnin
   return [start, end, done].filter(Boolean).join(' · ')
 }
 
-export function CoachCycleStrip({ cycles, running, progress, today, queued, loading = false, selected, attempted, disabled, nowAction, queuedAction, onSelect }: {
+export function CoachCycleStrip({ cycles, running, progress, today, queued, loading = false, selected, attempted, disabled, headerAction, nowAction, queuedAction, onSelect }: {
   cycles: ReturnType<typeof classifyCycles>
   running: Running | null
   progress?: ReturnType<typeof runningCycleProgress> | null
@@ -143,6 +143,7 @@ export function CoachCycleStrip({ cycles, running, progress, today, queued, load
   selected?: CycleSelection
   attempted?: CycleSelection
   disabled: boolean
+  headerAction?: ReactNode
   nowAction?: ReactNode
   queuedAction?: ReactNode
   onSelect(selection: CycleSelection): void
@@ -186,18 +187,20 @@ export function CoachCycleStrip({ cycles, running, progress, today, queued, load
     && (selection.kind === 'new' || ('draftId' in target && selection.draftId === target.draftId))
   const count = cards.length - 1
   const expanded = open || count === 0
+  const showHeader = count > 0 || Boolean(headerAction)
   const selectedCard = cards.find(card => matches(card.selection, selected))
   const summary = selectedCard?.selection.kind === 'new' ? 'New cycle' : selectedCard
     ? [selectedCard.label, selectedCard.title, selectedCard.detail].filter(Boolean).join(' · ')
     : 'Choose a cycle'
 
-  return <nav className="ccb-cycle-strip ccb-cycle-strip-ready" aria-label="Cycles">
-    {count > 0 && <div className="ccb-cycle-strip-row">
+  return <nav className={showHeader && expanded ? 'ccb-cycle-strip ccb-cycle-strip-ready ccb-cycle-strip-expanded' : 'ccb-cycle-strip ccb-cycle-strip-ready'} aria-label="Cycles">
+    {showHeader && <div className="ccb-cycle-strip-row">
       {!expanded && <p className="ccb-cycle-summary" title={summary}>{summary}</p>}
-      <button type="button" aria-expanded={expanded} aria-controls={listId} onClick={() => {
+      {headerAction}
+      {count > 0 && <button type="button" aria-expanded={expanded} aria-controls={listId} onClick={() => {
         setOpen(!open)
         try { localStorage.setItem(stripOpenKey, open ? '0' : '1') } catch { /* Keep the current choice in memory. */ }
-      }}>{expanded ? 'Hide cycles ▴' : `Cycles (${count}) ▾`}</button>
+      }}>{expanded ? 'Hide cycles ▴' : `Cycles (${count}) ▾`}</button>}
     </div>}
     <div id={listId} className="ccb-cycle-cards" hidden={!expanded}>
       {expanded && cards.map(({ label, title, detail, selection }) => {
