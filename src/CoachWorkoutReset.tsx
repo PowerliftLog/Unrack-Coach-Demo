@@ -3,11 +3,23 @@ import type { AthleteScheduleWorkout } from './AthleteSchedulePanel'
 import { ModalDialog } from './ModalDialog'
 import { currentCycleWorkouts } from './lib/athlete-home-data'
 import { CoachApiError, type PercentageProgrammingApi } from './lib/coach-api'
-import type { CoachCycleRunningDone } from './lib/coach-excel-next-cycle-api'
+import { CoachExcelNextCycleError } from './lib/coach-excel-next-cycle-client'
+import { nextCyclePublishInput, type CoachCycleRunningDone, type CoachExcelNextCyclePreviewSummary, type CoachExcelNextCyclePublishInput, type CoachExcelNextCyclePublishResult } from './lib/coach-excel-next-cycle-api'
 import type { CoachWorkoutResetApi, WorkoutResetPreview, WorkoutResetScope } from './lib/coach-workout-reset-api'
 import './coach-workout-reset.css'
 
-export type WorkoutResetApi = CoachWorkoutResetApi & Required<Pick<PercentageProgrammingApi, 'getCoachAthleteCalendarV1'>>
+export type WorkoutResetApi = Omit<CoachWorkoutResetApi, 'restartCoachCycleV1'>
+  & Partial<Pick<CoachWorkoutResetApi, 'restartCoachCycleV1'>> & Required<Pick<PercentageProgrammingApi, 'getCoachAthleteCalendarV1'>>
+type Restart = {
+  name: string
+  queued: boolean
+  load(): Promise<CoachExcelNextCyclePreviewSummary>
+  publish(input: CoachExcelNextCyclePublishInput): Promise<CoachExcelNextCyclePublishResult>
+  coordinate(action: () => Promise<void>): Promise<void>
+  refresh(): Promise<void>
+  onRestarted(name: string): Promise<void>
+}
+
 type Props = {
   api: WorkoutResetApi
   gym: string
@@ -16,6 +28,7 @@ type Props = {
   assignment: string
   weeks: number
   done: CoachCycleRunningDone[]
+  restart?: Restart
   onRefresh(): Promise<void>
   onCleared(label: string): Promise<void>
 }
@@ -51,7 +64,7 @@ function resetError(error: unknown, scope: WorkoutResetScope, athleteName: strin
 
 export function CoachWorkoutReset({ disabled, ...props }: Props & { disabled: boolean }) {
   const [menu, setMenu] = useState(false)
-  const [scope, setScope] = useState<WorkoutResetScope | null>(null)
+  const [scope, setScope] = useState<WorkoutResetScope | 'cycle' | null>(null)
   const anchor = useRef<HTMLButtonElement>(null)
   const menuRef = useRef<HTMLDivElement>(null)
   const menuId = useId()
@@ -63,7 +76,7 @@ export function CoachWorkoutReset({ disabled, ...props }: Props & { disabled: bo
     document.addEventListener('pointerdown', dismiss)
     return () => document.removeEventListener('pointerdown', dismiss)
   }, [menu])
-  function choose(value: WorkoutResetScope) {
+  function choose(value: WorkoutResetScope | 'cycle') {
     anchor.current?.focus()
     setMenu(false)
     setScope(value)
@@ -83,11 +96,133 @@ export function CoachWorkoutReset({ disabled, ...props }: Props & { disabled: bo
       {menu && !disabled && <div className="cwr-menu" id={menuId}>
         <button type="button" onClick={() => choose('workout')}><strong>Clear a workout…</strong><span>Pick a done or skipped day</span></button>
         <button type="button" onClick={() => choose('week')}><strong>Clear a week…</strong><span>Pick a program week</span></button>
-        {/* TODO: Add Restart cycle when the server supports it. */}
+        {props.restart && props.api.restartCoachCycleV1 && <button type="button" onClick={() => choose('cycle')}>
+          <strong>Restart cycle…</strong><span>Start this program again from Week 1</span>
+        </button>}
       </div>}
     </div>
-    {scope && <ResetDialog {...props} scope={scope} onClose={() => setScope(null)} />}
+    {scope === 'cycle' && props.restart && props.api.restartCoachCycleV1
+      ? <RestartDialog restart={props.restart} write={props.api.restartCoachCycleV1} athleteName={props.athleteName}
+        onClose={() => setScope(null)} />
+      : scope && scope !== 'cycle' && <ResetDialog {...props} scope={scope} onClose={() => setScope(null)} />}
   </>
+}
+
+const queuedRestartMessage = 'A next cycle is already queued. Cancel it first to restart.'
+const phoenixDate = new Intl.DateTimeFormat('sv-SE', {
+  timeZone: 'America/Phoenix', year: 'numeric', month: '2-digit', day: '2-digit',
+})
+const dayOffset = (date: string, days: number) => {
+  const result = new Date(`${date}T00:00:00Z`)
+  result.setUTCDate(result.getUTCDate() + days)
+  return result.toISOString().slice(0, 10)
+}
+
+function RestartDialog({ restart, write, athleteName, onClose }: {
+  restart: Restart
+  write: NonNullable<CoachWorkoutResetApi['restartCoachCycleV1']>
+  athleteName: string
+  onClose(): void
+}) {
+  const titleId = useId()
+  const [today] = useState(() => phoenixDate.format())
+  const [review, setReview] = useState<CoachExcelNextCyclePreviewSummary | null>(null)
+  const [date, setDate] = useState('')
+  const [error, setError] = useState('')
+  const [writing, setWriting] = useState(false)
+  const [attempt, setAttempt] = useState<{ input: CoachExcelNextCyclePublishInput; restartId: string }>()
+  const inFlight = useRef(false)
+  const queueVersion = useRef<number | null>(null)
+  const { load } = restart
+  const queued = restart.queued && !attempt
+  const latest = dayOffset(today, 60)
+  const canConfirm = review?.publishable && !queued && !review.expected_pending_id && date >= today && date <= latest
+
+  useEffect(() => {
+    if (queued || review) return
+    let active = true
+    load().then(summary => {
+      if (!active) return
+      setReview(summary)
+      const first = summary.schedule.filter(day => !day.marked_rest)
+        .sort((a, b) => a.scheduled_date.localeCompare(b.scheduled_date))[0]
+      if (!first || !summary.publishable) {
+        setError('This worksheet could not be sent. Check the saved cycle and try again.')
+        return
+      }
+      const tomorrow = dayOffset(today, 1)
+      const weekday = new Date(`${tomorrow}T00:00:00Z`).getUTCDay()
+      setDate(dayOffset(tomorrow, (first.weekday - weekday + 7) % 7))
+    }).catch(cause => {
+      if (!active) return
+      setError(cause instanceof Error ? cause.message : 'Could not load the saved cycle. Try again.')
+    })
+    return () => { active = false }
+  }, [load, queued, review, today])
+
+  function close() {
+    if (inFlight.current) return
+    onClose()
+    if (attempt) void restart.refresh()
+  }
+
+  async function confirm() {
+    if (!review?.expected_current_assignment || !canConfirm || inFlight.current) return
+    inFlight.current = true
+    setWriting(true)
+    setError('')
+    const request = attempt ?? {
+      input: { ...nextCyclePublishInput(review, crypto.randomUUID()), restart_assignment: review.expected_current_assignment },
+      restartId: crypto.randomUUID(),
+    }
+    setAttempt(request)
+    try {
+      await restart.coordinate(async () => {
+        if (queueVersion.current === null) {
+          const published = await restart.publish(request.input)
+          if (published.status !== 'pending') throw new Error('The queued cycle changed. Close the dialog and try again.')
+          queueVersion.current = published.queue_version
+        }
+        await write({ request_id: request.restartId, gym: request.input.gym, athlete: request.input.athlete,
+          expected_queue_version: queueVersion.current, start_on: date })
+      })
+    } catch (cause) {
+      if (cause instanceof CoachApiError && cause.code === 'restart_workout_in_progress'
+        || cause instanceof CoachExcelNextCycleError && cause.reason === 'RESTART_WORKOUT_IN_PROGRESS') {
+        setError(`${athleteName} is logging a workout now. Try again when it's finished.`)
+      } else if (cause instanceof CoachApiError && cause.code === 'builder_paused_for_athlete') {
+        setError('Restarting is paused for this athlete right now.')
+      } else {
+        setError(cause instanceof Error ? cause.message : 'Could not confirm the restart. Try again.')
+      }
+      if (queueVersion.current === null && cause instanceof CoachExcelNextCycleError && cause.code === 'conflict') {
+        setAttempt(undefined)
+        setReview(null)
+        void restart.refresh()
+      }
+      inFlight.current = false
+      setWriting(false)
+      return
+    }
+    onClose()
+    await restart.onRestarted(restart.name)
+  }
+
+  return <ModalDialog className="dialog cwr-dialog" box labelledBy={titleId} initialFocus="[data-cwr-cancel]" onEscape={close}>
+    <h2 id={titleId}>Restart {restart.name} from Week 1?</h2>
+    <p>Logged workouts stay in history under the current cycle.</p>
+    <label className="cwr-start-date">Start date <input type="date" value={date} min={today} max={latest} disabled={!review || Boolean(attempt)}
+      onChange={event => setDate(event.currentTarget.value)} /></label>
+    {queued || review?.expected_pending_id ? <p role="status">{queuedRestartMessage}</p>
+      : error ? <p role="alert" className="workspace-error">{error}</p>
+      : !review ? <p role="status">Checking the saved cycle…</p> : null}
+    <div className="dialog-actions">
+      <button type="button" className="button outline" data-cwr-cancel disabled={writing} onClick={close}>Cancel</button>
+      <button type="button" className="button primary" disabled={!canConfirm || writing} onClick={() => void confirm()}>
+        {writing ? 'Restarting…' : 'Restart cycle'}
+      </button>
+    </div>
+  </ModalDialog>
 }
 
 function ResetDialog({ api, gym, athlete, athleteName, assignment, weeks, done, scope, onRefresh, onCleared, onClose }: Props & {

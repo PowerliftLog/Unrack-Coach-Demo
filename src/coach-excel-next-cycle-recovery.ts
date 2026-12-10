@@ -10,6 +10,13 @@ export type NextCycleRecovery = {
   startOn?: string
 }
 type Scope = { gym: string; athlete: string }
+export async function withCyclePublicationLock(owner: string | undefined, scope: Scope, action: () => Promise<unknown>, wait = false) {
+  if (typeof navigator.locks?.request !== 'function') throw new Error('This browser cannot safely coordinate publication recovery across tabs.')
+  await navigator.locks.request(coachExcelBetaPublicationRecoveryKey(owner, scope), { mode: 'exclusive', ifAvailable: !wait }, async lock => {
+    if (!lock) throw new Error('Another tab is checking or publishing this client cycle. Wait for it to finish.')
+    await action()
+  })
+}
 export function nextCycleRecoveryKey(owner: string | undefined, scope: Scope) {
   return coachExcelBetaPublicationRecoveryKey(owner, scope).replace('unrack:coach-excel-publish-pending:2:', COACH_EXCEL_NEXT_CYCLE_RECOVERY_PREFIX)
 }

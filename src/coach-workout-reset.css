@@ -52,6 +52,13 @@
 .cwr-dialog h2 { font: 600 23px/1.2 system-ui, sans-serif; letter-spacing: -.025em; margin: 0 0 16px; }
 .cwr-dialog p { font-size: 13px; margin: 12px 0 0; }
 .cwr-dialog > p.workspace-error { color: var(--red); }
+.cwr-start-date {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 16px 0;
+  font-size: 13px;
+}
 .cwr-dialog fieldset { margin: 0 0 15px; padding: 0; border: 0; min-width: 0; }
 .cwr-dialog legend { padding: 0; margin: 0 0 6px; font-size: 13px; font-weight: 600; }
 .cwr-day-picker h3 {

@@ -58,8 +58,8 @@
   cursor: pointer;
   font-size: 13px;
 }
-.ccb-cycle-strip button:hover:not(:disabled), .ccb-toolbar button:hover:not(:disabled) { border-color: var(--border-strong); }
-.ccb-cycle-strip button:disabled, .ccb-toolbar button:disabled { opacity: .55; cursor: default; }
+.ccb-cycle-strip button:hover:not(:disabled), .ccb-toolbar button:hover:not(:disabled, [aria-disabled="true"]) { border-color: var(--border-strong); }
+.ccb-cycle-strip button:disabled, .ccb-toolbar button:disabled, .ccb-toolbar button[aria-disabled="true"] { opacity: .55; cursor: default; }
 .ccb-cycle {
   display: grid;
   align-content: center;

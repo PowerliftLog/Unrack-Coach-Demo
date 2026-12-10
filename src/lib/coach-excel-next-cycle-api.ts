@@ -24,7 +24,7 @@ export const COACH_EXCEL_NEXT_CYCLE_TIMEOUT_MS = 30000
 // The browser waits a little longer than the Worker so the Worker answers first.
 export const COACH_EXCEL_NEXT_CYCLE_CLIENT_TIMEOUT_MS = COACH_EXCEL_NEXT_CYCLE_TIMEOUT_MS + 5000
 export type CoachExcelNextCyclePreviewInput = CoachExcelBetaPreviewInput
-export type CoachExcelNextCyclePublishInput = { request_id: string; gym: string; athlete: string; draft: string; expected_revision: number; expected_review_hash: string; expected_gate_epoch: number; expected_queue_version: number }
+export type CoachExcelNextCyclePublishInput = { request_id: string; gym: string; athlete: string; draft: string; expected_revision: number; expected_review_hash: string; expected_gate_epoch: number; expected_queue_version: number; restart_assignment?: string }
 export type CoachExcelNextCycleStatusInput = { gym: string; athlete: string; request_id: string }
 export type CoachExcelNextCycleCancelInput = { gym: string; athlete: string; queue_id: string; expected_queue_version: number }
 /** A day of the running program, by 1-based week and ISO weekday (1 = Monday). */
@@ -55,6 +55,13 @@ export type CoachExcelNextCyclePreviewSummary = Omit<CoachExcelBetaPreviewSummar
   contract: 'coach-excel-preview/3'; contract_version: 3; active_assignment_policy: 'finish-current/1'; fresh_only: false
   expected_queue_version: number; expected_pending_id: string | null
 }
+export function nextCyclePublishInput(summary: CoachExcelNextCyclePreviewSummary, request_id: string): CoachExcelNextCyclePublishInput {
+  return {
+    request_id, gym: summary.gym_id, athlete: summary.athlete_id, draft: summary.draft_id,
+    expected_revision: summary.draft_revision, expected_review_hash: summary.review_hash,
+    expected_gate_epoch: summary.authorization.gate_epoch, expected_queue_version: summary.expected_queue_version,
+  }
+}
 export type CoachExcelNextCyclePreviewPage = Omit<CoachExcelBetaPreviewPage, 'contract' | 'summary'> & { contract: 'coach-excel-preview-page/3'; summary: CoachExcelNextCyclePreviewSummary }
 export type CoachExcelNextCyclePublishResult = {
   contract: 'coach-excel-publish/3'; request_id: string; status: 'pending' | 'activated' | 'cancelled'; queue_id: string; queue_version: number
@@ -76,7 +83,9 @@ export function isCoachExcelNextCycleInput(operation: CoachExcelNextCycleOperati
   if (operation === 'running_update') return exact(v, ['request_id','gym','athlete','draft','expected_revision','expected_assignment','expected_done','expected_gate_epoch'])
     && [v.request_id,v.gym,v.athlete,v.draft,v.expected_assignment].every(uuid) && integer(v.expected_revision, 1) && runningDays(v.expected_done) && integer(v.expected_gate_epoch, 1)
   if (operation === 'cancel') return exact(v, ['gym','athlete','queue_id','expected_queue_version']) && [v.gym,v.athlete,v.queue_id].every(uuid) && integer(v.expected_queue_version, 1)
-  return operation === 'publish' && exact(v, ['request_id','gym','athlete','draft','expected_revision','expected_review_hash','expected_gate_epoch','expected_queue_version'])
+  const publishKeys = ['request_id','gym','athlete','draft','expected_revision','expected_review_hash','expected_gate_epoch','expected_queue_version']
+  return operation === 'publish' && (exact(v, publishKeys)
+    || exact(v, [...publishKeys, 'restart_assignment']) && uuid(v.restart_assignment) && v.expected_queue_version === 0)
     && [v.request_id,v.gym,v.athlete,v.draft].every(uuid) && integer(v.expected_revision, 1) && hash(v.expected_review_hash)
     && integer(v.expected_gate_epoch, 1) && integer(v.expected_queue_version, 0)
 }
@@ -215,6 +224,7 @@ export const COACH_EXCEL_NEXT_CYCLE_CONFLICTS = [
   'NEXT_CYCLE_QUEUE_VERSION_STALE',
   'NEXT_CYCLE_REQUEST_REUSED',
   'NEXT_CYCLE_REVIEW_STALE',
+  'RESTART_WORKOUT_IN_PROGRESS',
   'RUNNING_UPDATE_AUTHORITY_CHANGED',
   'RUNNING_UPDATE_DONE_CHANGED',
   'RUNNING_UPDATE_DRAFT_STALE',

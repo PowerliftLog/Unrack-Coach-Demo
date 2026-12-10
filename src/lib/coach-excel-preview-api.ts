@@ -1,10 +1,5 @@
-// Default-off, read-only saved-source preview. This contract never authorizes publishing.
-import { readCoachCycleDraftJson } from './coach-cycle-draft-api'
+// Shared execution preview validation for Excel beta and next-cycle responses.
 import { isCoachCyclePreviewV2Item, type CoachCyclePreviewV2Item, type CoachCyclePreviewV2Schedule } from './coach-cycle-preview-v2-api'
-export const COACH_EXCEL_PREVIEW_PATH = '/api/coach-excel-saved-draft-preview-v1'
-export const COACH_EXCEL_PREVIEW_REQUEST_MAX_BYTES = 2048
-export const COACH_EXCEL_PREVIEW_RESPONSE_MAX_BYTES = 65536
-export const COACH_EXCEL_PREVIEW_ERROR_MAX_BYTES = 4096
 export type CoachExcelPreviewInput = { gym: string; athlete: string; draft: string; expected_revision: number; page_index: number; expected_review_hash: string | null }
 export type CoachExcelPreviewSummary = {
   contract: 'coach-excel-preview/1'; contract_version: 1; owner_subject: string; coach_id: string; gym_id: string; athlete_id: string
@@ -89,44 +84,4 @@ export function isCoachExcelPreviewPage(v: unknown, input: CoachExcelPreviewInpu
   return first >= input.page_index && first <= input.page_index*4 && remaining >= pagesAfter && remaining <= pagesAfter*4
     && (input.page_index !== 0 || first === 0 && slotRow(v.items[0]) === 2 && v.items[0].scheduled_date === s.schedule[0].scheduled_date)
     && (pagesAfter !== 0 || last === s.detail_item_count-1 && v.items.at(-1)!.scheduled_date === s.schedule.at(-1)!.scheduled_date)
-}
-export const COACH_EXCEL_PREVIEW_CONFLICTS = ['excel_preview_revision_stale','excel_preview_source_integrity','excel_preview_assignment_integrity','excel_preview_review_stale'] as const
-export type CoachExcelPreviewErrorCode = 'blocked' | 'conflict' | 'retryable' | 'session_expired' | 'access_denied' | 'unavailable' | 'network' | 'invalid'
-export class CoachExcelPreviewError extends Error {
-  constructor(readonly code: CoachExcelPreviewErrorCode) {
-    super({ blocked: 'The server could not interpret this saved worksheet. Check its prescriptions, start date and size.', conflict: 'The saved cycle or current program changed. Reload the saved draft before previewing again.', retryable: 'A concurrent change interrupted preview. Try again.', session_expired: 'Sign in again before previewing this cycle.', access_denied: 'You no longer have access to this client cycle.', unavailable: 'Excel preview is unavailable. This capability remains closed.', network: 'The Excel preview could not be completed. Try again.', invalid: 'Check the Excel preview request.' }[code]); this.name = 'CoachExcelPreviewError'
-  }
-}
-export function createCoachExcelPreviewApi(options: { baseUrl?: string; getAccessToken(): Promise<string | null>; getOwnerSubject?(): string | null; onSessionExpired?(token: string | null): void; request?: typeof fetch }) {
-  const base = options.baseUrl?.replace(/\/$/, '') ?? ''
-  if (base) { let url: URL; try { url = new URL(base) } catch { throw new CoachExcelPreviewError('invalid') }; if (url.protocol !== 'https:' || url.origin !== base || url.username || url.password) throw new CoachExcelPreviewError('invalid') }
-  return { preview: async (input: CoachExcelPreviewInput, summary?: CoachExcelPreviewSummary): Promise<CoachExcelPreviewPage> => {
-    let body: string, snapshot: unknown, previous: CoachExcelPreviewSummary | undefined
-    try { body = JSON.stringify(input); snapshot = JSON.parse(body); previous = summary === undefined ? undefined : JSON.parse(JSON.stringify(summary)) } catch { throw new CoachExcelPreviewError('invalid') }
-    if (!isCoachExcelPreviewInput(snapshot) || new TextEncoder().encode(body).byteLength > COACH_EXCEL_PREVIEW_REQUEST_MAX_BYTES) throw new CoachExcelPreviewError('invalid')
-    const owner = options.getOwnerSubject?.()
-    if (options.getOwnerSubject && !uuid(owner)) throw new CoachExcelPreviewError('session_expired')
-    if (snapshot.expected_review_hash !== null && (!previous || !isCoachExcelPreviewSummary(previous, snapshot, owner ?? undefined))) throw new CoachExcelPreviewError('invalid')
-    const token = await options.getAccessToken()
-    if (!token) { options.onSessionExpired?.(null); throw new CoachExcelPreviewError('session_expired') }
-    if (!/^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/.test(token) || token.length > 8192) throw new CoachExcelPreviewError('session_expired')
-    if (options.getOwnerSubject && options.getOwnerSubject() !== owner) throw new CoachExcelPreviewError('session_expired')
-    let response: Response
-    try { response = await (options.request ?? fetch)(`${base}${COACH_EXCEL_PREVIEW_PATH}`, { method: 'POST', headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' }, credentials: 'omit', cache: 'no-store', redirect: 'error', body }) } catch { throw new CoachExcelPreviewError('network') }
-    if (response.status === 401) { await response.body?.cancel(); options.onSessionExpired?.(token); throw new CoachExcelPreviewError('session_expired') }
-    let value: unknown
-    try {
-      if (response.headers.get('content-type')?.split(';')[0].trim().toLowerCase() !== 'application/json') { await response.body?.cancel(); throw new Error() }
-      value = await readCoachCycleDraftJson(response, response.ok ? COACH_EXCEL_PREVIEW_RESPONSE_MAX_BYTES : COACH_EXCEL_PREVIEW_ERROR_MAX_BYTES)
-    } catch { throw new CoachExcelPreviewError('network') }
-    if (!response.ok) {
-      if (exact(value, ['error']) && response.status === 409 && value.error === 'serialization_retry') throw new CoachExcelPreviewError('retryable')
-      if (exact(value, ['error']) && response.status === 409 && COACH_EXCEL_PREVIEW_CONFLICTS.some(code => code === value.error)) throw new CoachExcelPreviewError('conflict')
-      if (exact(value, ['error']) && response.status === 422 && value.error === 'excel_preview_blocked') throw new CoachExcelPreviewError('blocked')
-      throw new CoachExcelPreviewError(response.status === 403 ? 'access_denied' : response.status === 404 || response.status === 503 ? 'unavailable' : response.status >= 500 ? 'network' : 'invalid')
-    }
-    if (options.getOwnerSubject && options.getOwnerSubject() !== owner) throw new CoachExcelPreviewError('session_expired')
-    if (!isCoachExcelPreviewPage(value, snapshot, previous, owner ?? undefined)) throw new CoachExcelPreviewError('network')
-    return value
-  } }
 }

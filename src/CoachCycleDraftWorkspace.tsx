@@ -1,24 +1,16 @@
 import { CoachLibraryTemplateError, type CoachLibraryTemplateApi, type CoachLibraryTemplateRecord, type CoachLibraryTemplateSaveInput } from './lib/coach-library-template-api'
 import CoachExcelNextCyclePreview, { type NextCycleActions, type NextCycleSent, type NextCycleWork } from './CoachExcelNextCyclePreview'
-import { readNextCycleRecovery, nextCycleRecoveryKey } from './coach-excel-next-cycle-recovery'
+import { readNextCycleRecovery, nextCycleRecoveryKey, withCyclePublicationLock } from './coach-excel-next-cycle-recovery'
 import { coachExcelBetaPublicationRecoveryKey, readCoachExcelBetaPublicationRecovery, COACH_EXCEL_BETA_RECOVERY_CHANGED } from './coach-excel-publication-recovery'
-import type { createCoachExcelPublishApi } from './lib/coach-excel-publish-api'
 import { useCallback, useEffect, useId, useImperativeHandle, useLayoutEffect, useRef, useState, type Ref } from 'react'
 import type { Sheet } from '@fortune-sheet/core'
 import CoachSheetEditorProof, { nameStarts, validStructure, type CoachSheetActions, type CoachSheetDraft, type CoachSheetToolbarState } from './review/CoachSheetEditorProof'
-import CoachCycleServerPreview from './CoachCycleServerPreview'
 import CoachExcelBetaSavedDraftPreview from './CoachExcelBetaSavedDraftPreview'
-import CoachExcelSavedDraftPreview from './CoachExcelSavedDraftPreview'
-import type { createCoachExcelPreviewApi } from './lib/coach-excel-preview-api'
-import CoachCycleV2Review, { type CoachCycleV2ReviewProps } from './CoachCycleV2Review'
-import CoachCycleV2Publish from './CoachCycleV2Publish'
-import { readBrowserCoachCyclePendingV2Scope } from './lib/coach-cycle-pending-v2'
-import type { createCoachCyclePreviewV2Api } from './lib/coach-cycle-preview-v2-api'
 import { CoachCycleDraftError, isCoachCycleDraftSource, type createCoachCycleDraftApi, type CoachCycleDraftRecord, type CoachCycleDraftSaveInput, type CoachCycleDraftSummary } from './lib/coach-cycle-draft-api'
 import { copyCoachCycleTemplate, extractCoachCycleTemplate } from './lib/coach-cycle-template'
 import { CoachCycleLibraryDrawer, nextMondayIso, type ErasedAthleteDraftApi } from './CoachCycleLibrary'
-import { CoachCycleTemplateError, type createCoachCycleTemplateApi, type CoachCycleTemplateCreateInput, type CoachCycleTemplateDeleteInput, type CoachCycleTemplateSummary } from './lib/coach-cycle-template-api'
-import { CoachCyclePublishError, type createCoachCyclePublishApi, type CoachCyclePublishPreview, type CoachCyclePublishSource } from './lib/coach-cycle-publish-api'
+import { CoachCycleTemplateError } from './lib/coach-cycle-template-api'
+import { CoachCyclePublishError } from './lib/coach-cycle-publish-api'
 import ExercisePastPerformance, { type AthleteHistoryState } from './ExercisePastPerformance'
 import type { AthleteTrackingV1, CoachExerciseHistoryV1, PercentageProgrammingApi, SaveProgrammingMaxV1Input } from './lib/coach-api'
 import { createPercentMaxResolver, type PercentMaxResolver } from './lib/coach-percent-resolution'
@@ -44,14 +36,6 @@ export type CoachCycleDraftWorkspaceProps = {
   excelBetaReview?: CoachExcelBetaReview | null
   workoutResetApi?: WorkoutResetApi
   api: ReturnType<typeof createCoachCycleDraftApi>
-  excelPublishApi?: ReturnType<typeof createCoachExcelPublishApi> | null
-  excelPreviewApi?: ReturnType<typeof createCoachExcelPreviewApi> | null
-  templateApi?: ReturnType<typeof createCoachCycleTemplateApi> | null
-  publishPreviewApi?: Pick<ReturnType<typeof createCoachCyclePublishApi>, 'preview'> | null
-  commitV2Api?: ReturnType<typeof import('./lib/coach-cycle-commit-v2-api').createCoachCycleCommitV2Api> | null
-  openPending?: CoachCycleV2ReviewProps['openPending']
-  previewV2Api?: ReturnType<typeof createCoachCyclePreviewV2Api> | null
-  previewV2AdmissionVersion?: number | null
   ownerSubject?: string
   gym: string
   athlete: string
@@ -388,7 +372,7 @@ export function CoachLibraryTemplateWorkspace({ api, draftApi, template, gym, cl
 export default function CoachCycleDraftWorkspace(props: CoachCycleDraftWorkspaceProps) {
   return <DraftWorkspace key={`${props.ownerSubject}:${props.gym}:${props.athlete}`} {...props} />
 }
-function DraftWorkspace({ excelBetaReview, workoutResetApi, api, excelPublishApi, excelPreviewApi, templateApi, publishPreviewApi, commitV2Api, openPending, previewV2Api, previewV2AdmissionVersion, ownerSubject, gym, athlete, athleteName, onConnectApp, currentProgram, athleteHistory, getProgrammingMaxesV1, saveProgrammingMaxV1, getAthleteTrackingV1, draftNames = false, autoOpen = false, openProgram = null, libraryClients, erasedAthleteDraftApi, layout, today, initialDraftId, navigationRef, onBack, libraryTemplateApi, onEditLibraryTemplate }: CoachCycleDraftWorkspaceProps) {
+function DraftWorkspace({ excelBetaReview, workoutResetApi, api, ownerSubject, gym, athlete, athleteName, onConnectApp, currentProgram, athleteHistory, getProgrammingMaxesV1, saveProgrammingMaxV1, getAthleteTrackingV1, draftNames = false, autoOpen = false, openProgram = null, libraryClients, erasedAthleteDraftApi, layout, today, initialDraftId, navigationRef, onBack, libraryTemplateApi, onEditLibraryTemplate }: CoachCycleDraftWorkspaceProps) {
   const twoScreen = layout === 'two-screen'
   const sheet = useRef<CoachSheetActions>(null)
   const [toolbarState, setToolbarState] = useState<CoachSheetToolbarState | null>(null)
@@ -548,30 +532,9 @@ function DraftWorkspace({ excelBetaReview, workoutResetApi, api, excelPublishApi
     const state = await readRunningState(draft)
     return state?.linked ? state : null
   }
-  const [templates, setTemplates] = useState<CoachCycleTemplateSummary[]>([])
-  const [templateLoading, setTemplateLoading] = useState(false)
-  const [templateFailed, setTemplateFailed] = useState(false)
-  const [selectedTemplate, setSelectedTemplate] = useState('')
-  const [targetDate, setTargetDate] = useState('')
-  const [targetUnit, setTargetUnit] = useState<'' | 'lb' | 'kg'>('')
-  const [targetName, setTargetName] = useState('')
-  type TemplateMutation = { operation: 'create'; input: CoachCycleTemplateCreateInput } | { operation: 'delete'; input: CoachCycleTemplateDeleteInput }
-  const templatePending = useRef<TemplateMutation | null>(null)
-  const [hasTemplatePending, setHasTemplatePending] = useState(false)
   const [sourceClean, setSourceClean] = useState(false)
-  const [publishPreview, setPublishPreview] = useState<CoachCyclePublishPreview | null>(null)
-  const [previewError, setPreviewError] = useState<{ message: string; source?: CoachCyclePublishSource; location?: string } | null>(null)
-  const [previewNotice, setPreviewNotice] = useState('')
-  const [previewLoading, setPreviewLoading] = useState(false)
-  const previewGeneration = useRef(0)
   const [reviewEpoch, setReviewEpoch] = useState(0)
   const [, setPublicationTick] = useState(0)
-  let publicationRecovery: ReturnType<typeof readBrowserCoachCyclePendingV2Scope> = null
-  let publicationRecoveryError = ''
-  if (commitV2Api && ownerSubject) {
-    try { publicationRecovery = readBrowserCoachCyclePendingV2Scope(ownerSubject) }
-    catch (error) { publicationRecoveryError = error instanceof Error ? error.message : 'Publication recovery is unavailable.' }
-  }
   let betaPublicationPending = false, betaRecoveryError = ''
   if (excelBetaReview) {
     try { betaPublicationPending = Boolean(readCoachExcelBetaPublicationRecovery(ownerSubject, { gym, athlete })) || Boolean(excelBetaReview.nextCycleApi && (() => { const saved = readNextCycleRecovery(ownerSubject, { gym, athlete }); return saved && !saved.resolved })()) }
@@ -590,9 +553,9 @@ function DraftWorkspace({ excelBetaReview, workoutResetApi, api, excelPublishApi
     return () => { window.removeEventListener('storage', update); window.removeEventListener(COACH_EXCEL_BETA_RECOVERY_CHANGED, update) }
   }, [excelBetaReview, ownerSubject, gym, athlete])
   const scope = { gym, athlete }
-  function clearPublishPreview() { setReviewEpoch(value => value + 1); previewGeneration.current++; setPublishPreview(null); setPreviewError(null); setPreviewNotice('') }
+  function resetReview() { setReviewEpoch(value => value + 1) }
   function open(value: OpenDraft | null) {
-    clearPublishPreview()
+    resetReview()
     setConversion(null)
     if (twoScreen) {
       setAttemptedCycle(undefined)
@@ -608,7 +571,7 @@ function DraftWorkspace({ excelBetaReview, workoutResetApi, api, excelPublishApi
   function errorMessage(error: unknown) {
     if (error instanceof CoachCycleDraftError || error instanceof CoachCycleTemplateError || error instanceof CoachCyclePublishError) {
       if (error.code === 'session_expired' || error.code === 'access_denied') {
-        open(null); edits.current = null; pending.current = null; setDrafts([]); setTemplates([]); templatePending.current = null; setHasTemplatePending(false); setFatal(true)
+        open(null); edits.current = null; pending.current = null; setDrafts([]); setFatal(true)
         // Draft gate denial does not establish loss of managed historical custody.
         // The epoch-free status endpoint independently checks that custody.
         setBetaRecoveryOnly(Boolean(excelBetaReview && error instanceof CoachCycleDraftError && error.code === 'access_denied'))
@@ -647,8 +610,7 @@ function DraftWorkspace({ excelBetaReview, workoutResetApi, api, excelPublishApi
         if (current?.revision && current.id === openedBeforeRead?.id && current.revision === openedBeforeRead.revision
           && current.sourceHash === openedBeforeRead.sourceHash
           && (latest ? latest.revision !== current.revision || latest.source_hash !== current.sourceHash : list.length < 100)) {
-          clearPublishPreview(); setBlocked(true)
-          setPreviewNotice('The saved draft changed or was deleted. Your edits remain here. Reload the saved draft before requesting another preview.')
+          resetReview(); setBlocked(true)
         }
       }
     }
@@ -674,7 +636,7 @@ function DraftWorkspace({ excelBetaReview, workoutResetApi, api, excelPublishApi
     return () => { active = false }
   }, [draftNames, drafts, api, gym, athlete]) // eslint-disable-line react-hooks/exhaustive-deps
   const hasEdits = () => Boolean(openRef.current && edits.current && snapshot(edits.current) !== openRef.current.saved)
-  const needsLeaveDecision = () => Boolean(templatePending.current || pending.current || hasEdits())
+  const needsLeaveDecision = () => Boolean(pending.current || hasEdits())
   useBuilderBeforeUnload(() => twoScreen && needsLeaveDecision())
 
   function leaveEdits(skipAutosave = saveFailed, deadline?: number): true | Promise<boolean> {
@@ -695,12 +657,6 @@ function DraftWorkspace({ excelBetaReview, workoutResetApi, api, excelPublishApi
     } finally { leaving.current = false }
   }
   async function confirmLeaveEdits() {
-    if (templatePending.current && await ask({
-      title: 'Leave with an unconfirmed template change?',
-      body: 'The template change may already be stored. You can stay and retry the same request.',
-      proceed: 'Leave draft',
-    }) !== 'continue') return false
-
     const current = openRef.current
     const name = edits.current?.intake.name || current?.initial?.intake.name || 'this cycle'
     if (pending.current) return await ask({
@@ -837,7 +793,7 @@ function DraftWorkspace({ excelBetaReview, workoutResetApi, api, excelPublishApi
       throw new Error('Unconfirmed previous save')
     }
     const request = pending.current ?? { ...scope, draft: current.id, expected_revision: current.revision, request_id: crypto.randomUUID(), source }
-    clearPublishPreview()
+    resetReview()
     pending.current = request; setHasPending(true)
     busyRef.current = true; setBusy(true); note('Saving private draft…')
     try {
@@ -929,13 +885,6 @@ function DraftWorkspace({ excelBetaReview, workoutResetApi, api, excelPublishApi
     await deleteUnpublishedDraft(current)
   }
   async function deleteUnpublishedDraft(current: OpenDraft) {
-    if (commitV2Api && ownerSubject) {
-      try {
-        if (readBrowserCoachCyclePendingV2Scope(ownerSubject)) {
-          setMessage('Resolve the retained publication request before deleting a private draft. The original request may already have published.'); return
-        }
-      } catch { setMessage('Publication recovery cannot be checked in this browser. Draft deletion is unavailable until recovery is restored.'); return }
-    }
     if (await ask({
       title: 'Delete this draft?',
       body: excelBetaReview?.nextCycleApi
@@ -953,86 +902,6 @@ function DraftWorkspace({ excelBetaReview, workoutResetApi, api, excelPublishApi
       if (alive.current) { setBlocked(true); setMessage(`${errorMessage(error)} Delete was not confirmed. Reload the draft list and saved version before trying another delete.`) }
     } finally { busyRef.current = false; if (alive.current) setBusy(false); if (excelBetaReview?.nextCycleApi) setTimeout(() => window.dispatchEvent(new CustomEvent(COACH_EXCEL_BETA_RECOVERY_CHANGED, { detail: coachExcelBetaPublicationRecoveryKey(ownerSubject, scope) })), 0) }
   }
-  async function refreshTemplates() {
-    if (!templateApi) return
-    setTemplateLoading(true); setTemplateFailed(false)
-    try { const list = await templateApi.list({ gym, page_limit: 100 }); if (alive.current) setTemplates(list) }
-    catch (error) { if (alive.current) { setTemplateFailed(true); setMessage(errorMessage(error)) } }
-    finally { if (alive.current) setTemplateLoading(false) }
-  }
-  useEffect(() => { if (templateApi) void refreshTemplates() }, [templateApi, gym]) // eslint-disable-line react-hooks/exhaustive-deps
-  async function runTemplateMutation(mutation: TemplateMutation) {
-    if (!templateApi || busyRef.current) return
-    templatePending.current = mutation; setHasTemplatePending(true)
-    busyRef.current = true; setBusy(true)
-    try {
-      if (mutation.operation === 'create') {
-        const receipt = await templateApi.create(mutation.input)
-        const record = await templateApi.read({ gym, template: mutation.input.template })
-        if (!alive.current) return
-        if (record.snapshot_hash !== receipt.snapshot_hash || record.revision !== receipt.revision) throw new CoachCycleTemplateError('source_conflict')
-        setTemplates(list => [{ ...record, name: record.snapshot.name }, ...list.filter(item => item.template_id !== record.template_id)])
-        setSelectedTemplate(record.template_id)
-        setMessage('Reusable template saved and verified. It contains exercise names, raw prescriptions and instructions. Nothing was published.')
-      } else {
-        await templateApi.delete(mutation.input)
-        if (!alive.current) return
-        setTemplates(list => list.filter(item => item.template_id !== mutation.input.template))
-        if (selectedTemplate === mutation.input.template) setSelectedTemplate('')
-        setMessage('Reusable template deleted. Existing drafts and athlete programs are unchanged.')
-      }
-      templatePending.current = null; setHasTemplatePending(false)
-    } catch (error) {
-      if (!alive.current) return
-      const terminal = error instanceof CoachCycleTemplateError && ['source_conflict', 'revision_conflict', 'request_reused', 'exists', 'not_found', 'invalid', 'access_denied', 'session_expired'].includes(error.code)
-      if (terminal) { templatePending.current = null; setHasTemplatePending(false) }
-      setMessage(`${errorMessage(error)}${terminal ? ' Current draft edits are preserved.' : ' Template change is unconfirmed. Retry the same template request before another template change.'}`)
-    } finally { busyRef.current = false; if (alive.current) setBusy(false) }
-  }
-  async function saveTemplate() {
-    const current = openRef.current
-    if (!templateApi || busyRef.current || templatePending.current || pending.current || blocked || !current?.revision || !current.sourceHash) return
-    if (!edits.current || snapshot(edits.current) !== current.saved) { setMessage('Save and verify the current draft edits before creating a reusable template.'); return }
-    try { extractCoachCycleTemplate(JSON.parse(snapshot(edits.current))) }
-    catch { setMessage('This draft cannot become a template yet. Use literal text cells and a valid generated worksheet; formulas or conflicting source representations need correction.'); return }
-    if (await ask({
-      title: 'Save as a reusable template?',
-      body: 'The template keeps exercise names, weekly prescriptions and instructions. Check them for client-specific information first.',
-      proceed: 'Save template',
-    }) !== 'continue' || !alive.current || current !== openRef.current || hasEdits()) return
-    void runTemplateMutation({ operation: 'create', input: { gym, athlete, draft: current.id, template: crypto.randomUUID(), request_id: crypto.randomUUID(), expected_revision: current.revision, expected_source_hash: current.sourceHash } })
-  }
-  async function applyTemplate() {
-    if (!templateApi || busyRef.current || templatePending.current || pending.current || blocked || !selectedTemplate || !targetDate || !targetUnit) return
-    const permission = leaveEdits()
-    if ((permission !== true && !await permission) || !alive.current || busyRef.current) return
-    const sourceBeforeRead = snapshot(edits.current)
-    busyRef.current = true; setBusy(true)
-    try {
-      const record = await templateApi.read({ gym, template: selectedTemplate })
-      if (!alive.current) return
-      const copy = copyCoachCycleTemplate(record.snapshot, { athleteId: athlete, clientName: athleteName, start: targetDate, unit: targetUnit, ...(targetName.trim() ? { name: targetName.trim() } : {}) })
-      if (sourceBeforeRead !== snapshot(edits.current) && await ask({
-        title: 'Open the template copy?',
-        body: 'You made more edits while the template loaded. Opening the copy discards those newer edits.',
-        proceed: 'Discard edits and open copy',
-      }) !== 'continue') return
-      if (!alive.current) return
-      const initial = { ...copy.source, sheets: copy.source.sheets as Sheet[] }
-      open({ id: copy.draftId, revision: 0, initial, mount: (openRef.current?.mount ?? 0) + 1 })
-      setBlocked(false)
-      setMessage(`Template copied into a new unsaved draft for ${athleteName}. Review its dates, ${targetUnit} default unit and all prescriptions before saving or publication.${copy.unitChanged ? ' The default unit changed; unitless weights keep their written numbers and use the new unit.' : ''} Prior interpretation and percentage resolutions were cleared.`)
-    } catch (error) { if (alive.current) setMessage(error instanceof CoachCycleTemplateError ? errorMessage(error) : 'The template could not be copied. Check its contents, start date and default unit. Current draft edits are preserved.') }
-    finally { busyRef.current = false; if (alive.current) setBusy(false) }
-  }
-  async function deleteTemplate() {
-    if (!selectedTemplate || busyRef.current || templatePending.current) return
-    if (await ask({
-      title: 'Delete this reusable template?', body: 'This removes the reusable template. Cycles made from it keep their own copies.',
-      proceed: 'Delete template',
-    }) !== 'continue' || !alive.current) return
-    void runTemplateMutation({ operation: 'delete', input: { gym, template: selectedTemplate, request_id: crypto.randomUUID(), expected_revision: 1 } })
-  }
   function draftChanged(draft: CoachSheetDraft) {
     const changed = snapshot(edits.current) !== snapshot(draft)
     edits.current = draft
@@ -1044,49 +913,8 @@ function DraftWorkspace({ excelBetaReview, workoutResetApi, api, excelPublishApi
         const id = openRef.current?.id
         if (id) clearPublished(id)
       }
-      clearPublishPreview()
-      setPreviewNotice(clean ? 'Request a fresh server preview for the saved revision.' : 'The worksheet changed. Save and verify these edits before requesting a fresh server preview.')
+      resetReview()
     }
-  }
-  async function previewSavedCycle() {
-    const current = openRef.current
-    if (!publishPreviewApi || busyRef.current || pending.current || templatePending.current || blocked || !current?.revision || !current.sourceHash) return
-    if (!edits.current || snapshot(edits.current) !== current.saved) {
-      clearPublishPreview(); setPreviewNotice('Save and verify the current worksheet edits before requesting a server preview.'); return
-    }
-    clearPublishPreview()
-    const generation = previewGeneration.current
-    busyRef.current = true; setBusy(true); setPreviewLoading(true)
-    const request = { ...scope, draft: current.id, expected_revision: current.revision }
-    const stillCurrent = () => alive.current && generation === previewGeneration.current && openRef.current?.id === current.id
-      && openRef.current.revision === current.revision && openRef.current.sourceHash === current.sourceHash
-      && openRef.current.saved === current.saved && snapshot(edits.current) === current.saved
-    try {
-      const result = await publishPreviewApi.preview(request)
-      if (!stillCurrent()) return
-      if (result.gym_id !== gym || result.athlete_id !== athlete || result.draft_id !== current.id || result.draft_revision !== current.revision
-        || result.source_hash !== current.sourceHash || result.local_only !== true || result.publication_authorized !== false) throw new CoachCyclePublishError('conflict', 'cycle_publish_source_integrity')
-      setPublishPreview(result)
-      setPreviewNotice('The server checked this saved revision. This is a preview only; publishing remains unavailable.')
-    } catch (error) {
-      if (!stillCurrent()) return
-      if (error instanceof CoachCyclePublishError && (error.code === 'session_expired' || error.code === 'access_denied')) {
-        errorMessage(error); return
-      }
-      if (error instanceof CoachCyclePublishError && (error.code === 'conflict' || error.code === 'not_found')) {
-        setBlocked(true)
-        setPreviewError({ message: "The saved draft or the athlete’s current program changed. Your edits remain here. Reload the saved draft before requesting another server preview." })
-      } else {
-        const message = error instanceof CoachCyclePublishError
-          ? error.reason === 'cycle_publish_capacity_exceeded' ? 'This cycle exceeds the supported preview capacity. Reduce the training days, exercise blocks, set groups or sets, then save and preview again.'
-            : error.code === 'blocked' ? error.message
-              : error.code === 'unavailable' ? 'Server cycle preview is unavailable. This capability remains closed.'
-                : 'The server preview could not be completed. Try previewing the saved revision again.'
-          : 'The server preview could not be completed. Try previewing the saved revision again.'
-        setPreviewError({ message, ...(error instanceof CoachCyclePublishError && error.source ? { source: error.source } : {}),
-          ...(error instanceof CoachCyclePublishError && error.reason === 'cycle_publish_schedule_invalid' ? { location: 'Cycle intake · Start date' } : {}) })
-      }
-    } finally { busyRef.current = false; if (alive.current) { setBusy(false); setPreviewLoading(false) } }
   }
   function publishRunning(retryOnly = false) {
     if (runningPublish.current || runningBusy) return
@@ -1262,7 +1090,8 @@ function DraftWorkspace({ excelBetaReview, workoutResetApi, api, excelPublishApi
   const cycleDrafts = twoScreen ? drafts.filter(draft => draft.draft_id !== openCycle?.draft_id)
     .map(draft => ({ ...draft, intake: names[draft.draft_id]?.revision === draft.revision ? names[draft.draft_id] : undefined })) : []
   const cycles = classifyCycles(cycleDrafts, stripRunning, today, openCycle, queuedDraftId(queued))
-  const runningEnd = currentProgram?.id === stripRunning?.assignment_id ? currentProgram?.endOn : undefined
+  const runningEnd = currentProgram?.id === stripRunning?.assignment_id
+    && (!currentProgram?.startOn || currentProgram.startOn === stripRunning?.start_on) ? currentProgram?.endOn : undefined
   const runningSelected = opened && stripRunning?.draft_id === opened.id ? stripRunning : null
   const progress = stripRunning && runningCycleProgress(stripRunning, cycles.current, runningEnd, priorRunningDraft)
   const alreadyPublished = Boolean(opened && sourceClean && publishedVersions[opened.id] === opened.revision)
@@ -1318,14 +1147,23 @@ function DraftWorkspace({ excelBetaReview, workoutResetApi, api, excelPublishApi
     return true
   }
 
-  async function workoutCleared(label: string) {
+  async function refreshAfterWorkoutChange() {
     if (!alive.current) return
     setHistoryState({ status: 'loading' })
     setHistoryEpoch(epoch => epoch + 1)
     const refreshed = await refreshRunning()
     if (!alive.current) return
     setResetRefreshFailed(!refreshed)
-    setMessage(`${label} cleared.`)
+  }
+  async function workoutCleared(label: string) {
+    await refreshAfterWorkoutChange()
+    if (alive.current) setMessage(`${label} cleared.`)
+  }
+  async function cycleRestarted(name: string) {
+    await Promise.all([refreshAfterWorkoutChange(), refreshQueuedAfterMutation()])
+    if (!alive.current) return
+    setPublished('')
+    setMessage(`Restarted ${name}.`)
   }
   async function retryResetRefresh() {
     const refreshed = await refreshRunning()
@@ -1355,6 +1193,36 @@ function DraftWorkspace({ excelBetaReview, workoutResetApi, api, excelPublishApi
     try { legacyRecovery = Boolean(readCoachExcelBetaPublicationRecovery(ownerSubject, scope)) } catch { legacyRecovery = true }
   }
   const nextClient = excelBetaReview?.nextCycleApi
+  const restartDraft = stripRunning?.draft_id
+  const restartAssignment = stripRunning?.assignment_id
+  const restartRevision = stripRunning?.published_draft_revision
+  const gateEpoch = excelBetaReview?.gateEpoch
+  const loadRestart = useCallback(async () => {
+    if (!nextClient || !restartDraft || !restartRevision || !gateEpoch) throw new Error('Could not find the saved cycle.')
+    const input = { gym, athlete, draft: restartDraft }
+    const draft = await api.read(input)
+    if (draft.revision !== restartRevision) throw new Error('The saved cycle has unpublished changes. Publish those changes before restarting.')
+    const { summary } = await nextClient.preview({ ...input, expected_revision: draft.revision, page_index: 0,
+      expected_review_hash: null, expected_gate_epoch: gateEpoch })
+    if (summary.expected_current_assignment !== restartAssignment || summary.source_hash !== draft.source_hash) {
+      throw new Error('The running cycle changed. Refresh and try again.')
+    }
+    return summary
+  }, [api, athlete, gateEpoch, gym, nextClient, restartAssignment, restartDraft, restartRevision])
+  async function coordinateRestart(action: () => Promise<void>) {
+    publishBusyChanged('publishing')
+    try {
+      await withCyclePublicationLock(ownerSubject, scope, async () => {
+        const saved = readNextCycleRecovery(ownerSubject, scope)
+        if (readCoachExcelBetaPublicationRecovery(ownerSubject, scope) || saved && !saved.resolved) {
+          throw new Error('Check the earlier publish before restarting this cycle.')
+        }
+        await action()
+      })
+    } finally {
+      publishBusyChanged(null)
+    }
+  }
   const nextCycle = Boolean(nextClient && !legacyRecovery)
   function announceSend(note: string) {
     setPublished(note)
@@ -1386,14 +1254,14 @@ function DraftWorkspace({ excelBetaReview, workoutResetApi, api, excelPublishApi
     onBusyChange={publishBusyChanged} onNeedsAttention={twoScreen ? undefined : () => setDrawer(true)} onPublished={announceSend}
     athleteName={athleteName} currentProgram={currentProgram}
     input={{ gym, athlete, draft: opened?.id ?? '', expected_revision: opened?.revision ?? 0 }} sourceHash={opened?.sourceHash ?? ''} ownerSubject={ownerSubject}
-    recoveryOnly={betaRecoveryOnly} disabled={readOnly || fatal || busy || !opened?.revision || !sourceClean || hasPending || blocked || hasTemplatePending}
-    onConflict={() => { clearPublishPreview(); setBlocked(true); setMessage('The saved draft or current program changed. Your edits remain here. Reload the saved draft before previewing again.') }}
-    onAccessEnded={allowRecovery => { open(null); edits.current = null; pending.current = null; setDrafts([]); setTemplates([]); setBetaRecoveryOnly(Boolean(allowRecovery)); setFatal(true) }} />
+    recoveryOnly={betaRecoveryOnly} disabled={readOnly || fatal || busy || !opened?.revision || !sourceClean || hasPending || blocked}
+    onConflict={() => { resetReview(); setBlocked(true); setMessage('The saved draft or current program changed. Your edits remain here. Reload the saved draft before previewing again.') }}
+    onAccessEnded={allowRecovery => { open(null); edits.current = null; pending.current = null; setDrafts([]); setBetaRecoveryOnly(Boolean(allowRecovery)); setFatal(true) }} />
     : excelBetaReview && (!twoScreen || legacyRecovery || betaPublicationPending || betaRecoveryOnly || betaRecoveryError) && <CoachExcelBetaSavedDraftPreview inline={twoScreen} onRecoveryResult={setPublishedRecovery} api={excelBetaReview.previewApi} publishApi={excelBetaReview.publishApi} gateEpoch={excelBetaReview.gateEpoch} reviewEpoch={reviewEpoch}
     input={{ gym, athlete, draft: opened?.id ?? '', expected_revision: opened?.revision ?? 0 }} sourceHash={opened?.sourceHash ?? ''} ownerSubject={ownerSubject}
-    recoveryOnly={betaRecoveryOnly || legacyRecovery} disabled={readOnly || fatal || busy || !opened?.revision || !sourceClean || hasPending || blocked || hasTemplatePending}
-    onConflict={() => { clearPublishPreview(); setBlocked(true); setMessage('The saved draft or current program changed. Your edits remain here. Reload the saved draft before previewing again.') }}
-    onAccessEnded={allowRecovery => { open(null); edits.current = null; pending.current = null; setDrafts([]); setTemplates([]); setBetaRecoveryOnly(Boolean(allowRecovery)); setFatal(true) }} />
+    recoveryOnly={betaRecoveryOnly || legacyRecovery} disabled={readOnly || fatal || busy || !opened?.revision || !sourceClean || hasPending || blocked}
+    onConflict={() => { resetReview(); setBlocked(true); setMessage('The saved draft or current program changed. Your edits remain here. Reload the saved draft before previewing again.') }}
+    onAccessEnded={allowRecovery => { open(null); edits.current = null; pending.current = null; setDrafts([]); setBetaRecoveryOnly(Boolean(allowRecovery)); setFatal(true) }} />
   const resultBanner = published && <div className="ccd-published" role="status"><span aria-hidden="true">✓</span><p>{published}</p>{!twoScreen && <button className="ccd-quiet" onClick={() => setDrawer(true)}>Details</button>}<button className="ccd-quiet" aria-label="Dismiss" onClick={() => setPublished('')}>×</button></div>
   if (fatal) return <section className="ccd-workspace"><p role="alert">Draft access ended. Sign in again or return to your client list.</p><button onClick={onBack}>Back to clients</button>{betaRecoveryOnly && betaReview}</section>
   return <section className={twoScreen ? "ccd-workspace ccd-two-screen" : "ccd-workspace"} aria-label="Private cycle drafts">
@@ -1410,6 +1278,11 @@ function DraftWorkspace({ excelBetaReview, workoutResetApi, api, excelPublishApi
         nowAction={workoutResetApi && stripRunning && <CoachWorkoutReset key={stripRunning.assignment_id}
           api={workoutResetApi} gym={gym} athlete={athlete} athleteName={athleteName} assignment={stripRunning.assignment_id}
           weeks={progress?.weeks ?? 0} done={stripRunning.done}
+          restart={nextClient && !legacyRecovery && !betaPublicationPending && !betaRecoveryError ? {
+            name: stripRunning.program_name, queued: Boolean(queued), load: loadRestart,
+            publish: nextClient.publish, coordinate: coordinateRestart,
+            refresh: async () => { await Promise.all([refreshRunning(), refreshQueuedAfterMutation()]) }, onRestarted: cycleRestarted,
+          } : undefined}
           disabled={loading || busy || publishBusy || runningBusy}
           onRefresh={async () => { await refreshRunning() }} onCleared={workoutCleared} />} />
       {(listFailed || intakeReadFailed) && <p className="ccd-note">Some cycles could not be loaded. <button disabled={busy || loading || publishBusy || runningBusy} onClick={() => void refresh()}>Refresh drafts</button></p>}
@@ -1439,7 +1312,7 @@ function DraftWorkspace({ excelBetaReview, workoutResetApi, api, excelPublishApi
       autosaving={autosaving || Boolean(toolbarState?.dirty && !blocked && !saveFailed)} saveFailed={saveFailed && !blocked} savedAt={opened?.savedAt}
       onRetrySave={() => void flushAutosave()} published={alreadyPublished}
       publishingTo={publishWork === 'publishing' || runningWork === 'publishing' ? athleteName : undefined}
-      busy={loading || busy || publishBusy || runningBusy} saveBlocked={blocked || fatal || saveFailed || hasTemplatePending || betaPublicationPending || runningUnconfirmed || Boolean(betaRecoveryError)}
+      busy={loading || busy || publishBusy || runningBusy} saveBlocked={blocked || fatal || saveFailed || betaPublicationPending || runningUnconfirmed || Boolean(betaRecoveryError)}
       onLibrary={libraryClients ? () => setLibrary(true) : undefined}
       onCopy={opened?.previous ? () => copyFromLibrary(opened.previous!, athleteName) : undefined} />}
     {twoScreen && resultBanner}
@@ -1476,40 +1349,7 @@ function DraftWorkspace({ excelBetaReview, workoutResetApi, api, excelPublishApi
       targetName={athleteName} onUse={(record, clientName) => copyFromLibrary(record, clientName, true)}
       libraryTemplateApi={libraryTemplateApi} onEditTemplate={onEditLibraryTemplate}
       onUseTemplate={record => { void copyFromLibrary(record, 'Library', true, record.name) }} onClose={() => setLibrary(false)} />}
-    {opened && <div className="ccd-danger-zone"><button className="ccd-quiet ccd-danger" disabled={busy || opened.revision < 1 || hasPending || blocked || Boolean(publicationRecovery) || Boolean(publicationRecoveryError) || betaPublicationPending || Boolean(betaRecoveryError)} onClick={() => void remove()}>{twoScreen ? 'Delete this draft' : 'Delete private draft'}</button>{!twoScreen && <span>{opened.revision ? `Saved revision ${opened.revision}` : 'Not saved yet'}</span>}</div>}
-    {templateApi && !readOnly && <details className="ccd-library ccd-templates"><summary>Reusable cycle templates</summary><section aria-label="Reusable cycle templates">
-      <h2>Reusable cycle templates</h2><p>Your private templates are available across clients in this gym. Check reusable instructions for client-specific information.</p>
-      <div className="ccd-actions"><button disabled={busy || templateLoading} onClick={() => void refreshTemplates()}>Refresh templates</button><button disabled={busy || !opened?.revision || hasPending || blocked || hasTemplatePending} onClick={saveTemplate}>Save saved cycle as template</button>{hasTemplatePending && <button disabled={busy} onClick={() => { if (templatePending.current) void runTemplateMutation(templatePending.current) }}>Retry unconfirmed template change</button>}</div>
-      {templateLoading ? <p>Loading templates…</p> : templateFailed ? <p>Template list could not be loaded. Refresh templates to retry.</p> : !templates.length ? <p>No reusable templates saved.</p> : <>
-        <label>Reusable template<select value={selectedTemplate} disabled={busy || hasTemplatePending} onChange={event => setSelectedTemplate(event.target.value)}><option value="">Choose a template</option>{templates.map(template => <option key={template.template_id} value={template.template_id}>{template.name}</option>)}</select></label>
-        <div className="ccd-template-fields"><label>New cycle name<input value={targetName} disabled={busy} placeholder="Use template name" onChange={event => setTargetName(event.target.value)} /></label><label>Template copy start date<input type="date" required value={targetDate} disabled={busy} onChange={event => setTargetDate(event.target.value)} /></label><label>Template copy default unit<select value={targetUnit} disabled={busy} onChange={event => setTargetUnit(event.target.value as '' | 'lb' | 'kg')}><option value="">Choose unit</option><option value="lb">lb</option><option value="kg">kg</option></select></label></div>
-        <p>Copies go to {athleteName}. Choose the date and unit explicitly. Unitless weight numbers stay unchanged and use the selected unit; percentage bases and interpretations need a fresh review.</p>
-        <div className="ccd-actions"><button disabled={busy || !selectedTemplate || !targetDate || !targetUnit || hasTemplatePending || hasPending || blocked} onClick={() => void applyTemplate()}>Apply template to {athleteName}</button><button disabled={busy || !selectedTemplate || hasTemplatePending} onClick={deleteTemplate}>Delete reusable template</button></div>
-      </>}
-      {templates.length === 100 && <p>Showing up to 100 templates. Older templates may not be listed.</p>}
-    </section></details>}
-    {!readOnly && !excelBetaReview && excelPreviewApi && <CoachExcelSavedDraftPreview api={excelPreviewApi} publishApi={excelPublishApi} reviewEpoch={reviewEpoch}
-      input={{ gym, athlete, draft: opened?.id ?? '', expected_revision: opened?.revision ?? 0 }} sourceHash={opened?.sourceHash ?? ''} ownerSubject={ownerSubject}
-      disabled={busy || !opened?.revision || !sourceClean || hasPending || blocked || hasTemplatePending}
-      onConflict={() => { clearPublishPreview(); setBlocked(true); setMessage('The saved draft or current program changed. Your edits remain here. Reload the saved draft before previewing again.') }}
-      onAccessEnded={() => { open(null); edits.current = null; pending.current = null; setDrafts([]); setTemplates([]); setFatal(true) }} />}
-    {!readOnly && publishPreviewApi && <section className="ccd-library ccd-publish-preview" aria-label="Server cycle preview">
-      <h2>Server cycle preview</h2><p>Preview only · publishing unavailable. The server checks the saved worksheet without changing athlete programs.</p>
-      <button disabled={busy || !opened?.revision || !sourceClean || hasPending || blocked || hasTemplatePending} onClick={() => void previewSavedCycle()}>Preview saved cycle on server</button>
-      {!opened?.revision && <p>Open or save a private draft before requesting a preview.</p>}
-      {Boolean(opened?.revision) && !sourceClean && <p>Save and verify the current worksheet edits before requesting a server preview.</p>}
-      {previewLoading && <p>Checking the saved draft revision…</p>}
-      {previewNotice && <p>{previewNotice}</p>}
-      {previewError && <div role="alert"><strong>{previewError.source ? <>{previewError.source.sheet}!{previewError.source.address}{previewError.source.day ? ` · ${previewError.source.day} · week ${previewError.source.week}` : ''}</> : previewError.location ?? 'Saved cycle'}: </strong>{previewError.message}</div>}
-      {publishPreview && <CoachCycleServerPreview preview={publishPreview} />}
-    </section>}
-    {publicationRecoveryError && <p role="alert">{publicationRecoveryError} Publication and draft deletion remain unavailable in this browser.</p>}
-    {publicationRecovery && commitV2Api && (readOnly || !opened?.revision || opened.id !== publicationRecovery.draft) && <section className="ccd-library" aria-label="Retained cycle publication recovery"><h2>Recover an earlier publication request</h2><p>This request remains tied to its original client and draft, even if that draft is no longer in the list. Check its historical status before taking another publication action.</p><CoachCycleV2Publish key={`${publicationRecovery.owner}:${publicationRecovery.draft}`} api={commitV2Api} openPending={openPending} scope={publicationRecovery} review={null} onReviewInvalidated={() => clearPublishPreview()} onAccessEnded={() => { open(null); setFatal(true) }} /></section>}
-    {!readOnly && !publicationRecoveryError && previewV2Api && ownerSubject && opened?.revision && (!publicationRecovery || publicationRecovery.draft === opened.id) && Number.isSafeInteger(previewV2AdmissionVersion) && Number(previewV2AdmissionVersion) > 0 && <CoachCycleV2Review key={reviewEpoch} api={previewV2Api} commitApi={commitV2Api} openPending={openPending} onPendingStored={() => setPublicationTick(value => value + 1)}
-      input={{ gym, athlete, draft: opened?.id ?? '', expected_revision: opened?.revision ?? 0, expected_admission_version: previewV2AdmissionVersion! }}
-      ownerSubject={ownerSubject} sourceHash={opened?.sourceHash ?? ''} disabled={busy || !opened?.revision || !sourceClean || hasPending || blocked || hasTemplatePending}
-      onConflict={() => { clearPublishPreview(); setBlocked(true); setMessage('The saved source, pilot scope or assignment changed. Reload the saved draft before reviewing again.') }}
-      onAccessEnded={() => { open(null); edits.current = null; pending.current = null; setDrafts([]); setTemplates([]); setFatal(true) }} />}
+    {opened && <div className="ccd-danger-zone"><button className="ccd-quiet ccd-danger" disabled={busy || opened.revision < 1 || hasPending || blocked || betaPublicationPending || Boolean(betaRecoveryError)} onClick={() => void remove()}>{twoScreen ? 'Delete this draft' : 'Delete private draft'}</button>{!twoScreen && <span>{opened.revision ? `Saved revision ${opened.revision}` : 'Not saved yet'}</span>}</div>}
   </section>
 }
 type DraftLabel = { name: string; weeks: number; days: string[]; start: string; revision: number }

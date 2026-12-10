@@ -1,9 +1,9 @@
 import { useEffect, useImperativeHandle, useRef, useState, type ReactNode, type Ref } from 'react'
 import { describeGroup } from './CoachCycleServerPreview'
 import { coachExcelBetaPublicationRecoveryKey, readCoachExcelBetaPublicationRecovery, COACH_EXCEL_BETA_RECOVERY_CHANGED } from './coach-excel-publication-recovery'
-import { readNextCycleRecovery, storeNextCycleRecovery, nextCycleRecoveryKey, type NextCycleRecovery } from './coach-excel-next-cycle-recovery'
+import { readNextCycleRecovery, storeNextCycleRecovery, nextCycleRecoveryKey, withCyclePublicationLock, type NextCycleRecovery } from './coach-excel-next-cycle-recovery'
 import { CoachExcelNextCycleError, type CoachExcelNextCycleApi } from './lib/coach-excel-next-cycle-client'
-import { COACH_EXCEL_NEXT_CYCLE_TIMEOUT_MS, isCoachExcelNextCyclePreviewPage, type CoachExcelNextCyclePreviewInput, type CoachExcelNextCyclePreviewPage, type CoachExcelNextCycleStatus, type CoachExcelNextCycleLastError } from './lib/coach-excel-next-cycle-api'
+import { COACH_EXCEL_NEXT_CYCLE_TIMEOUT_MS, isCoachExcelNextCyclePreviewPage, nextCyclePublishInput, type CoachExcelNextCyclePreviewInput, type CoachExcelNextCyclePreviewPage, type CoachExcelNextCycleStatus, type CoachExcelNextCycleLastError } from './lib/coach-excel-next-cycle-api'
 import { ModalDialog } from './ModalDialog'
 import { useConfirm } from './ConfirmDialog'
 import type { CoachCycleDraftRecord } from './lib/coach-cycle-draft-api'
@@ -105,11 +105,9 @@ function NextCyclePreview({ api, gateEpoch, athleteName, currentProgram, input, 
     busyRef.current = true; setWork('checking'); setError(''); setSendRetry(null)
     if (sendRetry) setPage(null)
     try {
-      if (typeof navigator.locks?.request !== 'function') throw new Error('This browser cannot safely coordinate publication recovery across tabs.')
-      await navigator.locks.request(coachExcelBetaPublicationRecoveryKey(ownerSubject, scope), { mode: 'exclusive', ifAvailable: !wait }, async lock => {
-        if (!lock) throw new Error('Another tab is checking or publishing this client cycle. Wait for it to finish.')
+      await withCyclePublicationLock(ownerSubject, scope, async () => {
         if (alive.current) await action()
-      })
+      }, wait)
     } catch (cause) {
       if (!alive.current) return
       if (isAccessError(cause)) { setPage(null); setStatus(null); setQueued(null); onAccessEnded(cause.code === 'access_denied'); return }
@@ -288,8 +286,7 @@ function NextCyclePreview({ api, gateEpoch, athleteName, currentProgram, input, 
       previousQueue.current = saved?.resolved ? saved : null
       const s = reviewed!.summary
       const predecessor = currentProgram?.id === s.expected_current_assignment ? currentProgram.name : null
-      saved = { contract: 'coach-excel-pending/3', input: { ...input, request_id: crypto.randomUUID(), expected_review_hash: s.review_hash,
-        expected_gate_epoch: s.authorization.gate_epoch, expected_queue_version: s.expected_queue_version }, rejected: false, resolved: false,
+      saved = { contract: 'coach-excel-pending/3', input: nextCyclePublishInput(s, crypto.randomUUID()), rejected: false, resolved: false,
         queueId: null, name: s.name, predecessorName: predecessor, predecessorId: s.expected_current_assignment, firstSentAt: Date.now(),
         ...(inline && { startOn: s.start_on }) }
       retain(saved, saved.input.request_id)

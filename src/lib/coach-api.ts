@@ -1367,7 +1367,7 @@ export type CoachRemovedClientsV1 = { contract_version: 1; items: Array<{ athlet
 export type CoachErasedAthleteDraftSummaryV1 = {
   draft_id: string; updated_at: string; name: string; weeks: number | null; days: string[]; unit: 'lb' | 'kg' | null
 }
-export type CoachErasedAthleteDraftsV1 = { contract_version: 1; items: CoachErasedAthleteDraftSummaryV1[] }
+type CoachErasedAthleteDraftsV1 = { contract_version: 1; items: CoachErasedAthleteDraftSummaryV1[] }
 export type CoachErasedAthleteDraftCursor = Pick<CoachErasedAthleteDraftSummaryV1, 'updated_at' | 'draft_id'>
 export type CoachErasedAthleteDraftsV2 = CoachErasedAthleteDraftsV1 & { next_cursor: CoachErasedAthleteDraftCursor | null }
 export type CoachErasedAthleteDraftV1 = {
@@ -1392,7 +1392,6 @@ export interface October18CoachApi {
   getCoachClientRemovalContextV1(input: { gym: string; athlete: string }): Promise<CoachClientRemovalContextV1>
   setCoachClientRemovedV1(input: CoachClientRemovalInputV1): Promise<CoachClientRemovalContextV1>
   getCoachRemovedClientsV1(input: { gym: string; cursor: string | null; page_size: number }): Promise<CoachRemovedClientsV1>
-  getCoachErasedAthleteDraftsV1(input: { gym: string; page_limit: number }): Promise<CoachErasedAthleteDraftsV1>
   getCoachErasedAthleteDraftsV2(input: { gym: string; page_limit: number; cursor_updated_at: string | null; cursor_draft: string | null }): Promise<CoachErasedAthleteDraftsV2>
   readCoachErasedAthleteDraftV1(input: { gym: string; draft: string }): Promise<CoachErasedAthleteDraftV1>
   eraseCoachAthleteV1(input: CoachEraseAthleteInputV1): Promise<CoachEraseAthleteResultV1>
@@ -1929,10 +1928,11 @@ function phase6AssignmentsPage(value: unknown, input: Parameters<Phase6ProgramAr
 }
 
 function phase9ActivityItem(value: unknown, allowReset = false): value is CoachRecentActivityItemV1 {
-  return exactKeys(value, ['activity_id', 'athlete_id', 'roster_name', 'assignment_id', 'program_name', 'day_label', 'outcome', 'performed_at', 'recorded_at'])
-    && phase4Uuid(value.activity_id) && phase4Uuid(value.athlete_id) && phase4AuthoredText(value.roster_name, 120)
+  if (!exactKeys(value, ['activity_id', 'athlete_id', 'roster_name', 'assignment_id', 'program_name', 'day_label', 'outcome', 'performed_at', 'recorded_at'])) return false
+  const reset = allowReset && value.outcome === 'reset'
+  return phase4Uuid(value.activity_id) && phase4Uuid(value.athlete_id) && phase4AuthoredText(value.roster_name, 120)
     && phase4Uuid(value.assignment_id) && phase4AuthoredText(value.program_name, 120)
-    && phase4AuthoredText(value.day_label, 120) && (phase4Enum(value.outcome, ['completed', 'skipped']) || (allowReset && value.outcome === 'reset'))
+    && phase4AuthoredText(value.day_label, reset ? 130 : 120) && (reset || phase4Enum(value.outcome, ['completed', 'skipped']))
     && phase4Timestamp(value.performed_at) && phase4Timestamp(value.recorded_at)
 }
 
@@ -4337,12 +4337,6 @@ const phase55CalendarCreate = (value: unknown, input: CreateCalendarProgramInput
     getCoachClientRemovalContextV1: input => post<CoachClientRemovalContextV1>('/api/coach-client-removal-context-v1', input, { requestMaximum: phase4DefaultRequestMaxBytes, resultMaximum: phase5SmallResultMaxBytes, trustedErrors: oct18Errors, decode: (value): value is CoachClientRemovalContextV1 => oct18RemovalContext(value, input.athlete) }),
     setCoachClientRemovedV1: input => post<CoachClientRemovalContextV1>('/api/set-coach-client-removed-v1', input, { requestMaximum: phase4DefaultRequestMaxBytes, resultMaximum: phase5SmallResultMaxBytes, trustedErrors: oct18Errors, decode: (value): value is CoachClientRemovalContextV1 => oct18RemovalContext(value, input.athlete) && value.removed === input.removed }),
     getCoachRemovedClientsV1: input => post<CoachRemovedClientsV1>('/api/coach-removed-clients-v1', input, { requestMaximum: phase4DefaultRequestMaxBytes, resultMaximum: phase4NavigationMaxBytes, trustedErrors: oct18Errors, decode: (value): value is CoachRemovedClientsV1 => exactKeys(value, ['contract_version', 'items', 'next_cursor']) && value.contract_version === 1 && phase4Array(value.items, Math.min(50, input.page_size), (row): row is CoachRemovedClientsV1['items'][number] => exactKeys(row, ['athlete_id', 'name', 'membership_state', 'pairing_epoch', 'removed_at']) && phase4Uuid(row.athlete_id) && phase4NonemptyText(row.name, 120) && row.membership_state === 'former' && phase4Uuid(row.pairing_epoch) && phase4Nullable(row.removed_at, phase4Timestamp)) && uniqueBy(value.items, row => row.athlete_id) && phase4Nullable(value.next_cursor, phase4Uuid) && (value.next_cursor === null || value.items.length === input.page_size && value.next_cursor === value.items.at(-1)?.athlete_id) }),
-    getCoachErasedAthleteDraftsV1: input => post<CoachErasedAthleteDraftsV1>('/api/coach-erased-athlete-drafts-v1', input, {
-      requestMaximum: phase4DefaultRequestMaxBytes, resultMaximum: phase4NavigationMaxBytes, trustedErrors: oct18Errors,
-      decode: (value): value is CoachErasedAthleteDraftsV1 => exactKeys(value, ['contract_version', 'items'])
-        && value.contract_version === 1 && phase4Array(value.items, Math.min(100, input.page_limit), erasedAthleteDraftSummary)
-        && uniqueBy(value.items, row => row.draft_id),
-    }),
     getCoachErasedAthleteDraftsV2: input => post<CoachErasedAthleteDraftsV2>('/api/coach-erased-athlete-drafts-v2', input, {
       requestMaximum: phase4DefaultRequestMaxBytes, resultMaximum: phase4NavigationMaxBytes, trustedErrors: oct18Errors,
       decode: (value): value is CoachErasedAthleteDraftsV2 => exactKeys(value, ['contract_version', 'items', 'next_cursor'])

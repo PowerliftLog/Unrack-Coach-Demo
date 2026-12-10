@@ -211,7 +211,10 @@ export function CoachCycleStrip({ cycles, running, progress, today, queued, load
           disabled={disabled} onClick={() => { if (attempted || !matches(selection, selected)) onSelect(selection) }}>
           {label && <small>{label}</small>}<strong>{title}</strong>{detail && <span>{detail}</span>}
         </button>
-        const action = selection.kind === 'current' ? nowAction : key === queuedId ? queuedAction : null
+        // A restart can queue the same saved draft that is already on the Now card.
+        const action = selection.kind === 'current'
+          ? key === queuedId && queuedAction ? <>{nowAction}{queuedAction}</> : nowAction
+          : key === queuedId ? queuedAction : null
         return action ? <div key={key} className={selection.kind === 'current' ? 'cwr-now-card' : 'ccb-queued-card'}>{card}{action}</div> : card
       })}
     </div>

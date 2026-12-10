@@ -48,8 +48,10 @@ export function CoachBuilderToolbar({ sheet, state, savedAt, autosaving, saveFai
       {onCopy ? <button type="button" className="ccb-primary" disabled={working} onClick={onCopy}>Use as start for next cycle</button> : <>
         <span className="ccb-save-status" role="status">{autosaving ? 'Saving…' : saveFailed ? "Couldn't save · " : savedAt ? `Saved ${savedTime.format(new Date(savedAt))}` : ''}</span>
         {saveFailed && !autosaving && <button type="button" disabled={working} onClick={onRetrySave}>Retry</button>}
-        {!templateMode && <button type="button" className="ccb-primary" disabled={!state?.canPublish || working || saveBlocked || published}
-          onClick={() => void sheet.current?.publish()}>
+        {/* While busy, Publish stays focusable (aria-disabled, not disabled): disabling the focused button drops focus to
+            the page, and the publish confirm that opens next would have nothing to hand focus back to. */}
+        {!templateMode && <button type="button" className="ccb-primary" disabled={!state?.canPublish || saveBlocked || published}
+          aria-disabled={working ? true : undefined} onClick={() => { if (!working) void sheet.current?.publish() }}>
           {publishing ? <><span className="ccb-publish-spinner" aria-hidden="true" />Publishing…</> : published ? 'Published ✓' : 'Publish'}
         </button>}
       </>}
