@@ -301,7 +301,7 @@ export function FlagExplanation({ flag, onGo }: { flag: SheetFlag; onGo(): void 
 
 const prescriptionExamples = <> <code>3x8 @ 225</code> · <code>3x8 @ 7</code> (RPE) · <code>3x12 each @ 5 lb</code> · <code>1x8+</code> or <code>AMRAP</code> · <code>SKIP</code> leaves a week out.</>
 
-function FlagMaxForm({ unit, onSave, onClose }: { unit: Intake['unit']; onSave(value: number): Promise<void>; onClose(): void }) {
+function FlagMaxForm({ unit, baseName, onSave, onClose }: { unit: Intake['unit']; baseName?: string; onSave(value: number): Promise<void>; onClose(): void }) {
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState('')
   return <form className="cse-flag-actions" onSubmit={async event => {
@@ -317,7 +317,7 @@ function FlagMaxForm({ unit, onSave, onClose }: { unit: Intake['unit']; onSave(v
       setError(cause instanceof Error ? cause.message : 'Couldn’t save the max. Try again.')
     } finally { setSaving(false) }
   }}>
-    <label>Training max ({unit}) <input type="number" name="weight" min="0.001" max="3000" step="0.001" required disabled={saving} /></label>
+    <label>{baseName ? `${baseName} training max` : 'Training max'} ({unit}) <input type="number" name="weight" min="0.001" max="3000" step="0.001" required disabled={saving} /></label>
     <button type="submit" className="cse-primary" disabled={saving}>{saving ? 'Saving max…' : 'Save max'}</button>
     {error && <span role="alert">{error}</span>}
   </form>
@@ -377,6 +377,7 @@ export type CoachSheetActions = {
   openConvert(): void
   save(): Promise<boolean>
   publish(): Promise<void>
+  showPublishCell(position: CellPosition, reason: string | undefined): string | undefined
 }
 
 export type CoachSheetToolbarState = {
@@ -1232,6 +1233,27 @@ export default function CoachSheetEditorProof({ initialDraft, cycleId, initialCl
     setIssueCursor(position)
     goToCell(position.row, position.column)
   }
+  function showPublishCell({ row, column }: CellPosition, reason: string | undefined) {
+    const live = current.current[0]
+    if (!live || row >= (live.row ?? 0) || column >= (live.column ?? 0)) return
+    showIssue({ row, column })
+    const block = blockAt(activeIntake, counts, row, column)
+    const address = `${column < 26 ? '' : 'A'}${String.fromCharCode(65 + column % 26)}${row + 1}`
+    let label = `Cell ${address}`
+    const role = column % 5
+    if (block && editableCell(activeIntake, counts, row, column, starts)) {
+      const { day, week } = block
+      const name = weekNames(day, block.block)[week]?.trim() || `Exercise ${block.block + 1}`
+      label = `Week ${week + 1} ${day}, ${name}`
+    }
+    const problem = reason === 'cycle_publish_formula_or_cell_invalid' ? 'enter text or a number in this cell.'
+      : reason === 'cycle_publish_percentage_resolution_required' ? 'convert the percentage to a weight before publishing.'
+      : reason === 'cycle_publish_exercise_text_invalid' && role === 1 ? "the exercise name can't be read."
+      : reason === 'cycle_publish_exercise_text_invalid' && role === 3 ? "the coach instructions can't be read."
+      : reason === 'cycle_publish_duplicate_cell' || reason === 'cycle_publish_structure_or_uncovered_cell' ? 'check the value in this cell.'
+      : "the prescription can't be read."
+    return `${label}: ${problem}`
+  }
   function moveIssue(direction: -1 | 1) {
     const currentIssue = issueCursor ?? activeCell
     const index = issuePositions.findIndex(({ row, column }) => row === currentIssue?.row && column === currentIssue.column)
@@ -1319,16 +1341,15 @@ export default function CoachSheetEditorProof({ initialDraft, cycleId, initialCl
     const cell = check.percentCells.find(item => item.row === flag.row && item.column === flag.column)
     const ready = cell && 'loads' in cell ? cell : undefined
     const canEdit = !readOnly && !lockedCell(flag.row, flag.column)
-    const maxId = cell && flag.percent === 'missing' ? percentMaxes?.exerciseId(cell.exercise) : undefined
+    const ownId = cell && flag.percent === 'missing' ? percentMaxes?.exerciseId(cell.exercise) : undefined
+    const base = cell && flag.percent === 'missing' && !ownId ? percentMaxes?.baseLift?.(cell.exercise) : undefined
+    const maxId = ownId ?? base?.exercise_id
     const saveMax = onSaveMax
     const key = `${flag.row}:${flag.column}`
     const canSetMax = maxId && saveMax
     const setupRequested = canEdit && maxSetupCell === key
-    const mode = flag.percent !== 'missing' || !cell ? undefined
-      : setupRequested ? canSetMax ? 'form' : 'profile'
-      : flag.suggestedMax ? 'suggest' : canSetMax ? 'can-set' : 'profile'
-    const explanation = mode === 'profile' && cell
-      ? `No max for ${cell.exercise} yet. Add one in Profile → Maxes, or pick Based on in the exercise card.`
+    const explanation = flag.percent === 'missing' && cell && !canSetMax && !flag.suggestedMax
+      ? 'Add a max in Profile → Maxes or choose an existing lift under Based on in the exercise card.'
       : flag.explanation ?? flag.message
     const done = cell && 'reason' in cell && cell.reason === 'workout is locked'
     const title = done ? 'Already done' : flag.percent === 'missing' ? 'Needs a max' : flagTitle[flag.kind]
@@ -1344,18 +1365,18 @@ export default function CoachSheetEditorProof({ initialDraft, cycleId, initialCl
           </button>
           <button type="button" onClick={openBasis}>Use a different max…</button>
         </>}
-        {mode && cell && flag.suggestedMax && <button type="button" className="cse-primary"
+        {cell && flag.suggestedMax && <button type="button" className="cse-primary"
           onClick={() => pickPercentBasis(cell.exercise, flag.suggestedMax!.exercise_id)}>Use</button>}
-        {(mode === 'suggest' || mode === 'can-set') &&
-          <button type="button" onClick={() => setMaxSetupCell(key)}>Set a max</button>}
+        {canSetMax && !setupRequested &&
+          <button type="button" onClick={() => setMaxSetupCell(key)}>{base ? `Set a ${base.name} max` : 'Set a max'}</button>}
       </div>}
-      {mode === 'form' && cell && canSetMax && <FlagMaxForm key={`${key}:${maxId}`} unit={activeIntake.unit}
+      {setupRequested && cell && canSetMax && <FlagMaxForm key={`${key}:${maxId}`} unit={activeIntake.unit} baseName={base?.name}
         onSave={async value => {
           await saveMax(maxId, value, activeIntake.unit)
-          // An explicit None would otherwise hide the max the coach just saved.
+          // Apply the chosen base lift, or replace an explicit override for this exercise.
           const basisKey = percentExerciseKey(cell.exercise)
           const previousBasis = percentBasis.get(basisKey)
-          if (previousBasis !== undefined) setPercentBasis(current =>
+          if (base || previousBasis !== undefined) setPercentBasis(current =>
             current.get(basisKey) === previousBasis ? new Map(current).set(basisKey, maxId) : current)
         }} onClose={() => setMaxSetupCell(open => open === key ? null : open)} />}
     </div>
@@ -1426,7 +1447,7 @@ export default function CoachSheetEditorProof({ initialDraft, cycleId, initialCl
   const hasSheet = Boolean(sheets)
   const hasPercentCells = check.percentCells.length > 0
   const canPublish = Boolean(onPublishReady) && (twoScreen || !publishBlocked) && !readOnly
-  useImperativeHandle(twoScreen ? toolbarRef : undefined, () => ({
+  useImperativeHandle(toolbarRef, () => ({
     openSettings: ({ focusName } = {}) => {
       if (!sheets || readOnly) return
       if (settingsOpen) {
@@ -1443,6 +1464,7 @@ export default function CoachSheetEditorProof({ initialDraft, cycleId, initialCl
     openConvert,
     save,
     publish,
+    showPublishCell,
   }))
   useEffect(() => {
     if (!twoScreen || !onToolbarState) return

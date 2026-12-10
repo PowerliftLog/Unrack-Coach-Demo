@@ -1252,6 +1252,12 @@ function DraftWorkspace({ excelBetaReview, workoutResetApi, api, ownerSubject, g
   } : undefined
   const betaReview = excelBetaReview && nextClient && !legacyRecovery ? <CoachExcelNextCyclePreview api={nextClient} inline={inlinePublish} gateEpoch={excelBetaReview.gateEpoch} reviewEpoch={reviewEpoch} autoPreview={publishRequest} autoPublish
     onBusyChange={publishBusyChanged} onNeedsAttention={twoScreen ? undefined : () => setDrawer(true)} onPublished={announceSend}
+    onBlockedCell={(cell, reason, request) => {
+      const current = openRef.current
+      if (current?.id === request.draft && current.revision === request.expected_revision && !hasEdits()) {
+        return sheet.current?.showPublishCell(cell, reason)
+      }
+    }}
     athleteName={athleteName} currentProgram={currentProgram}
     input={{ gym, athlete, draft: opened?.id ?? '', expected_revision: opened?.revision ?? 0 }} sourceHash={opened?.sourceHash ?? ''} ownerSubject={ownerSubject}
     recoveryOnly={betaRecoveryOnly} disabled={readOnly || fatal || busy || !opened?.revision || !sourceClean || hasPending || blocked}
@@ -1336,7 +1342,7 @@ function DraftWorkspace({ excelBetaReview, workoutResetApi, api, ownerSubject, g
       onPublishReady={readOnly ? undefined : running && running.draft_id === opened.id
         ? runningApi ? () => void publishRunning() : undefined
         : nextCycle ? () => { setPublished(''); setPublishRequest(value => value + 1) } : undefined} publishBusy={publishBusy || runningBusy} layout={twoScreen ? 'two-screen' : 'workspace'}
-      toolbarRef={twoScreen ? sheet : undefined} onToolbarState={twoScreen ? setToolbarState : undefined} readOnly={readOnly}
+      toolbarRef={sheet} onToolbarState={twoScreen ? setToolbarState : undefined} readOnly={readOnly}
       shapeLocked={twoScreen && runningSelected ? 'This program is running, so its weeks and training days stay as sent. Start a new cycle to change them.' : undefined}
       completedWorkouts={opened.completed} exerciseByWeek={EXERCISE_BY_WEEK} />}
     {conversion && <CoachConvertPercentDialog {...conversion} onClose={() => setConversion(null)}

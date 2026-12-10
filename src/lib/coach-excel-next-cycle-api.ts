@@ -19,6 +19,13 @@ export type CoachExcelNextCycleOperation = keyof typeof COACH_EXCEL_NEXT_CYCLE_P
 export const COACH_EXCEL_NEXT_CYCLE_REQUEST_MAX_BYTES = 2048
 export const COACH_EXCEL_NEXT_CYCLE_RESPONSE_MAX_BYTES = 65536
 export const COACH_EXCEL_NEXT_CYCLE_ERROR_MAX_BYTES = 4096
+// Older clients require exactly {error, reason} on a 422.
+export const COACH_EXCEL_NEXT_CYCLE_CELL_ACCEPT = 'application/json;profile=coach-cycle-cell'
+export type CoachExcelNextCycleCell = { sheet: 'cycle'; row: number; column: number }
+export function isCoachExcelNextCycleCell(value: unknown): value is CoachExcelNextCycleCell {
+  return exact(value, ['sheet', 'row', 'column']) && value.sheet === 'cycle'
+    && integer(value.row, 0, 156) && integer(value.column, 0, 33)
+}
 // A full four-week publish runs ~9-10s in hosted SQL (30s function limit).
 export const COACH_EXCEL_NEXT_CYCLE_TIMEOUT_MS = 30000
 // The browser waits a little longer than the Worker so the Worker answers first.

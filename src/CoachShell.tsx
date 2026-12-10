@@ -41,106 +41,102 @@ function writeRoute(route: CoachShellRoute, position: number, replace: boolean) 
 
 type HistoryEntry = { route: CoachShellRoute; position: number }
 type LeaveDecision = boolean | (() => Promise<boolean>)
+type HistoryMove = { target: HistoryEntry; done: Promise<boolean>; finish(reached: boolean): void }
 
 export function useCoachShellRoute(enabled: boolean, leaveScreen: () => LeaveDecision) {
   const [route, setRoute] = useState<CoachShellRoute>(() => enabled ? readRoute() : { tab: 'athletes', athlete: null })
-  const current = useRef({ route, position: 0 })
+  const navigation = useRef<{ entry: HistoryEntry; leaving: boolean; move: HistoryMove | null }>({
+    entry: { route, position: 0 }, leaving: false, move: null,
+  })
   const guard = useRef(leaveScreen)
-  const pending = useRef(false)
-  const traversal = useRef<(HistoryEntry & { done: Promise<boolean>; finish(reached: boolean): void }) | null>(null)
   useLayoutEffect(() => { guard.current = leaveScreen }, [leaveScreen])
 
-  const applyRoute = useCallback((route: CoachShellRoute, position: number, replace: boolean) => {
-    writeRoute(route, position, replace)
-    current.current = { route, position }
-    setRoute(route)
+  const applyRoute = useCallback((entry: HistoryEntry, replace: boolean) => {
+    writeRoute(entry.route, entry.position, replace)
+    navigation.current.entry = entry
+    setRoute(entry.route)
   }, [])
 
-  const withLeaveGuard = useCallback((proceed: () => void | Promise<void>, restore?: () => void) => {
-    const decision = pending.current || traversal.current ? false : guard.current()
-    if (decision === true) {
-      void proceed()
-      return
-    }
-    if (decision === false) {
-      restore?.()
-      return
-    }
-    pending.current = true
-    restore?.()
-    // Restore the current entry before opening a dialog for a browser traversal.
-    const restoring = traversal.current
-    const answer = restoring ? restoring.done.then(reached => reached && decision()) : decision()
+  const askToLeave = useCallback((decide: () => Promise<boolean>, proceed: () => void | Promise<void>, restored?: Promise<boolean>) => {
+    const state = navigation.current
+    state.leaving = true
+    const answer = restored ? restored.then(reached => reached && decide()) : decide()
     void answer.then(async allowed => {
       if (!allowed) return
-      // Back or Forward may also have been pressed during a tab or athlete switch.
-      if (await traversal.current?.done === false) return
+      // A Back or Forward press during the dialog may still be returning to the open screen.
+      if (await state.move?.done === false) return
       return proceed()
-    }, () => {}).finally(() => { pending.current = false })
+    }, () => {}).finally(() => { state.leaving = false })
   }, [])
+
+  const withLeaveGuard = useCallback((proceed: () => void | Promise<void>) => {
+    const { leaving, move } = navigation.current
+    if (leaving || move) return
+    const decision = guard.current()
+    if (decision === true) void proceed()
+    else if (decision !== false) askToLeave(decision, proceed)
+  }, [askToLeave])
 
   useEffect(() => {
     if (!enabled) return
     let active = true
-    current.current.position = historyPosition()
-    writeRoute(current.current.route, current.current.position, true)
+    const state = navigation.current
+    state.entry.position = historyPosition()
+    writeRoute(state.entry.route, state.entry.position, true)
 
-    function moveHistory(entry: HistoryEntry, offset: number) {
+    function moveHistory(target: HistoryEntry, offset: number) {
       let finish!: (reached: boolean) => void
       const done = new Promise<boolean>(resolve => { finish = resolve })
-      traversal.current = { ...entry, done, finish }
+      state.move = { target, done, finish }
       window.history.go(offset)
       return done
     }
 
     const onPop = () => {
-      const next = readRoute()
-      const position = historyPosition()
-      const move = traversal.current
+      const next = { route: readRoute(), position: historyPosition() }
+      const { move, entry: previous, leaving } = state
       if (move) {
-        if (move.position === position && sameRoute(move.route, next)) {
-          traversal.current = null
+        if (move.target.position === next.position && sameRoute(move.target.route, next.route)) {
+          state.move = null
           move.finish(true)
         }
         return
       }
-      const previous = current.current
-      if (!pending.current && sameRoute(next, previous.route)) {
-        previous.position = position
+      if (!leaving && sameRoute(next.route, previous.route)) {
+        previous.position = next.position
         return
       }
-      const offset = window.history.state?.coachShellPosition != null ? position - previous.position : 0
-      let restored = false
-      withLeaveGuard(() => {
+      const decision = leaving ? false : guard.current()
+      if (decision === true) {
+        applyRoute(next, true)
+        return
+      }
+      // Restore the open screen for a declined traversal, a new dialog, or one already open.
+      const offset = window.history.state?.coachShellPosition != null ? next.position - previous.position : 0
+      const restored = offset ? moveHistory(previous, -offset) : undefined
+      if (!offset) writeRoute(previous.route, previous.position, true)
+      if (decision === false) return
+
+      askToLeave(decision, async () => {
         if (!active) return
-        if (!restored || !offset) {
-          applyRoute(next, restored ? previous.position : position, true)
-          return
-        }
-        // Replay the original traversal after restoration so Forward entries survive.
-        return (async () => {
-          await moveHistory({ route: next, position }, offset)
-          if (active) applyRoute(next, position, true)
-        })()
-      }, () => {
-        restored = true
-        if (offset) void moveHistory(previous, -offset)
-        else writeRoute(previous.route, previous.position, true)
-      })
+        // Replay the original move to preserve the existing Back and Forward entries.
+        if (offset && !await moveHistory(next, offset)) return
+        if (active) applyRoute(offset ? next : { ...next, position: previous.position }, true)
+      }, restored)
     }
     window.addEventListener('popstate', onPop)
     return () => {
       active = false
       window.removeEventListener('popstate', onPop)
-      traversal.current?.finish(false)
-      traversal.current = null
+      state.move?.finish(false)
+      state.move = null
     }
-  }, [enabled, applyRoute, withLeaveGuard])
+  }, [enabled, applyRoute, askToLeave])
 
   function goTo(next: CoachShellRoute, replace = false) {
-    if (sameRoute(current.current.route, next)) return
-    const position = current.current.position + (replace ? 0 : 1)
-    applyRoute(next, position, replace)
+    const entry = navigation.current.entry
+    if (sameRoute(entry.route, next)) return
+    applyRoute({ route: next, position: entry.position + (replace ? 0 : 1) }, replace)
   }
   return [route, goTo, withLeaveGuard] as const
 }

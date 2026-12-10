@@ -7,6 +7,7 @@ export type PercentMaxResolver = {
   resolve(name: string, basisId?: string): PercentMax | undefined
   suggest(name: string, basisId?: string): PercentMax | undefined
   exerciseId(name: string): string | undefined
+  baseLift?(name: string): { exercise_id: string; name: string } | undefined
 }
 
 export const percentExerciseKey = (name: string) => name.trim().toLowerCase()
@@ -59,13 +60,17 @@ export function createPercentMaxResolver(
     const key = percentExerciseKey(exercise.name)
     if (!archivedIds.has(exercise.exercise_id) && !exerciseIds.has(key)) exerciseIds.set(key, exercise.exercise_id)
   }
-  const lifts = new Map<string, string>(tracking.system_required.map(item => [item.lift, item.exercise_id]))
+  const lifts = new Map<string, AthleteTrackingV1['system_required'][number]>(tracking.system_required.map(item => [item.lift, item]))
   const aliases = new Map<string, string>(expandedMatching ? [...liftAliases, ...extraLiftAliases] : liftAliases)
   const options = [...latest.values()].map(({ exercise_id, value, unit, max_type }) => ({
     exercise_id, value, unit, max_type, name: names.get(exercise_id) ?? exercise_id,
   })).sort((a, b) => a.name.localeCompare(b.name))
   const byId = new Map(options.map(max => [max.exercise_id, max]))
-  const competitionMax = (lift: string) => byId.get(lifts.get(lift) ?? '')
+  const competitionMax = (lift?: string) => byId.get(lifts.get(lift ?? '')?.exercise_id ?? '')
+  function suggestedLift(key: string): string | undefined {
+    const words = new Set(key.match(/\b(?:squat|bench|deadlift)\b/g))
+    if (words.size === 1) return [...words][0]
+  }
   return {
     maxes: options,
     resolve(name, basisId) {
@@ -73,16 +78,21 @@ export function createPercentMaxResolver(
       const key = percentExerciseKey(name)
       const exact = byId.get(namedIds.get(key) ?? '')
       if (exact) return exact
-      const alias = competitionMax(aliases.get(key) ?? '')
+      const alias = competitionMax(aliases.get(key))
       return alias && { ...alias, matchedByAlias: true }
     },
     suggest(name, basisId) {
       const key = percentExerciseKey(name)
       if (!expandedMatching || basisId !== undefined || namedIds.has(key) || aliases.has(key)) return undefined
-      const words = new Set(key.match(/\b(?:squat|bench|deadlift)\b/g))
-      if (words.size === 1) return competitionMax([...words][0])
+      return competitionMax(suggestedLift(key))
     },
     exerciseId: name => exerciseIds.get(percentExerciseKey(name)),
+    baseLift(name) {
+      const key = percentExerciseKey(name)
+      const lift = aliases.get(key) ?? (expandedMatching ? suggestedLift(key) : undefined)
+      const base = lifts.get(lift ?? '')
+      if (base && !archivedIds.has(base.exercise_id)) return base
+    },
   }
 }
 

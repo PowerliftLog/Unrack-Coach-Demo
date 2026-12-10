@@ -3,7 +3,7 @@ import { describeGroup } from './CoachCycleServerPreview'
 import { coachExcelBetaPublicationRecoveryKey, readCoachExcelBetaPublicationRecovery, COACH_EXCEL_BETA_RECOVERY_CHANGED } from './coach-excel-publication-recovery'
 import { readNextCycleRecovery, storeNextCycleRecovery, nextCycleRecoveryKey, withCyclePublicationLock, type NextCycleRecovery } from './coach-excel-next-cycle-recovery'
 import { CoachExcelNextCycleError, type CoachExcelNextCycleApi } from './lib/coach-excel-next-cycle-client'
-import { COACH_EXCEL_NEXT_CYCLE_TIMEOUT_MS, isCoachExcelNextCyclePreviewPage, nextCyclePublishInput, type CoachExcelNextCyclePreviewInput, type CoachExcelNextCyclePreviewPage, type CoachExcelNextCycleStatus, type CoachExcelNextCycleLastError } from './lib/coach-excel-next-cycle-api'
+import { COACH_EXCEL_NEXT_CYCLE_TIMEOUT_MS, isCoachExcelNextCyclePreviewPage, nextCyclePublishInput, type CoachExcelNextCycleCell, type CoachExcelNextCyclePreviewInput, type CoachExcelNextCyclePreviewPage, type CoachExcelNextCycleStatus, type CoachExcelNextCycleLastError } from './lib/coach-excel-next-cycle-api'
 import { ModalDialog } from './ModalDialog'
 import { useConfirm } from './ConfirmDialog'
 import type { CoachCycleDraftRecord } from './lib/coach-cycle-draft-api'
@@ -43,6 +43,7 @@ type Props = {
   /** Something needs the coach (an error, a replace confirmation or an unconfirmed publish). */
   onNeedsAttention?(): void
   onPublished?(message: string): void
+  onBlockedCell?(cell: CoachExcelNextCycleCell, reason: string | undefined, request: Props['input']): string | undefined
   onConflict(): void; onAccessEnded(allowHistoricalRecovery?: boolean): void
 }
 type KnownStatus = Exclude<CoachExcelNextCycleStatus, { status: 'not_found' }>
@@ -73,7 +74,7 @@ export function nextCyclePublishedMessage(athlete: string, predecessor: string |
 export default function CoachExcelNextCyclePreview(props: Props) {
   return <NextCyclePreview key={`${props.ownerSubject}:${props.input.gym}:${props.input.athlete}`} {...props} />
 }
-function NextCyclePreview({ api, gateEpoch, athleteName, currentProgram, input, sourceHash, ownerSubject, disabled, recoveryOnly = false, reviewEpoch, autoPreview, autoPublish = false, inline, onBusyChange, onNeedsAttention, onPublished, onAccessEnded, onConflict }: Props) {
+function NextCyclePreview({ api, gateEpoch, athleteName, currentProgram, input, sourceHash, ownerSubject, disabled, recoveryOnly = false, reviewEpoch, autoPreview, autoPublish = false, inline, onBusyChange, onNeedsAttention, onPublished, onBlockedCell, onAccessEnded, onConflict }: Props) {
   const scope = { gym: input.gym, athlete: input.athlete }
   const { confirm, confirmDialog } = useConfirm()
   const [cancelTarget, setCancelTarget] = useState<Queued | null>(null)
@@ -112,8 +113,14 @@ function NextCyclePreview({ api, gateEpoch, athleteName, currentProgram, input, 
       if (!alive.current) return
       if (isAccessError(cause)) { setPage(null); setStatus(null); setQueued(null); onAccessEnded(cause.code === 'access_denied'); return }
       if (cause instanceof CoachExcelNextCycleError && cause.code === 'conflict' && ['excel_preview_revision_stale', 'excel_preview_source_integrity'].includes(cause.reason ?? '')) onConflict()
-      setError(cause instanceof Error ? cause.message : 'The server response could not be confirmed.')
+      setError(errorMessage(cause))
     } finally { busyRef.current = false; if (alive.current) setWork(null) }
+  }
+  function errorMessage(cause: unknown, request = input) {
+    if (cause instanceof CoachExcelNextCycleError && cause.code === 'blocked' && cause.cell) {
+      return onBlockedCell?.(cause.cell, cause.reason, request) ?? cause.message
+    }
+    return cause instanceof Error ? cause.message : 'The server response could not be confirmed.'
   }
   function announceInline(saved: NextCycleRecovery, status: 'pending' | 'activated' | 'cancelled', remaining: number) {
     inline?.onQueueChange()
@@ -346,7 +353,9 @@ function NextCyclePreview({ api, gateEpoch, athleteName, currentProgram, input, 
       } catch (statusFailure) {
         if (isAccessError(statusFailure)) throw statusFailure
       }
-      if (cause instanceof CoachExcelNextCycleError && ['conflict', 'blocked', 'unavailable'].includes(cause.code)) setError(cause.message)
+      if (cause instanceof CoachExcelNextCycleError && ['conflict', 'blocked', 'unavailable'].includes(cause.code)) {
+        setError(errorMessage(cause, original.input))
+      }
     }
   }
   useImperativeHandle(inline?.actions, () => ({

@@ -9,7 +9,7 @@ export const BUILDER_LOAD_TOOLS_VISIBLE = false
 const savedTime = new Intl.DateTimeFormat('en-US', { hour: 'numeric', minute: '2-digit' })
 
 export function CoachBuilderToolbar({ sheet, state, savedAt, autosaving, saveFailed, onRetrySave, published, publishingTo, busy, saveBlocked, templateMode = false, onLibrary, onCopy }: {
-  sheet: RefObject<CoachSheetActions | null>
+  sheet: RefObject<Pick<CoachSheetActions, 'openSettings' | 'jumpToDay' | 'zoom' | 'openPastWeights' | 'openConvert' | 'publish'> | null>
   state: CoachSheetToolbarState | null
   savedAt?: string
   autosaving?: boolean
