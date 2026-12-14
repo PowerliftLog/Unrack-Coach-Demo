@@ -9,7 +9,7 @@ export const BUILDER_LOAD_TOOLS_VISIBLE = false
 const savedTime = new Intl.DateTimeFormat('en-US', { hour: 'numeric', minute: '2-digit' })
 
 export function CoachBuilderToolbar({ sheet, state, savedAt, autosaving, saveFailed, onRetrySave, published, publishingTo, busy, saveBlocked, templateMode = false, onLibrary, onCopy }: {
-  sheet: RefObject<Pick<CoachSheetActions, 'openSettings' | 'jumpToDay' | 'zoom' | 'openPastWeights' | 'openConvert' | 'publish'> | null>
+  sheet: RefObject<Pick<CoachSheetActions, 'openSettings' | 'jumpToDay' | 'zoom' | 'toggleFullScreen' | 'openPastWeights' | 'openConvert' | 'publish'> | null>
   state: CoachSheetToolbarState | null
   savedAt?: string
   autosaving?: boolean
@@ -38,6 +38,7 @@ export function CoachBuilderToolbar({ sheet, state, savedAt, autosaving, saveFai
       <button type="button" aria-label="Zoom out" disabled={!state || state.zoom <= 30} onClick={() => sheet.current?.zoom(-1)}>−</button>
       <span>{state ? `${state.zoom}%` : '—'}</span>
       <button type="button" aria-label="Zoom in" disabled={!state || state.zoom >= 150} onClick={() => sheet.current?.zoom(1)}>+</button>
+      <button type="button" aria-pressed={Boolean(state?.fullScreen)} disabled={!state} title="Show only the spreadsheet (Esc to exit)" onClick={() => sheet.current?.toggleFullScreen()}>Full screen</button>
     </div>
     {BUILDER_LOAD_TOOLS_VISIBLE && !templateMode && <div className="ccb-tool-group">
       <button type="button" aria-pressed={Boolean(state?.pastWeightsOpen && state.selectedExercise)} disabled={!state?.selectedExercise}

@@ -1,5 +1,5 @@
 {
-  "source_revision": "d9ccf9b1f31dbffe5ee2503e639a6fc247a56e1a",
+  "source_revision": "f2099f693006140f756b2eb5b8b6c8bd779f2bbb",
   "source_dirty": false,
   "description": "Curated offline Coach UI export; no private history or backend.",
   "files": {
@@ -35,7 +35,7 @@
     "src/coach-shell.css": "593a85cfb2ed7482433b820e7abd9da92cd5ac2ec08ff60c8affb960cc151549",
     "src/coach-workout-reset.css": "2422c84f2d0ee2d45f5defd5aced83ffbcb6836aa0d3497e83eaca907c424978",
     "src/CoachAthleteErasure.tsx": "483d8b9664be0711f4624b8d83bd8083ae563f03f7a85934a1c1d56af2eaef95",
-    "src/CoachBuilderToolbar.tsx": "2362452f0a0b684ee154104cf601684637b4b868b6ef7303db9e5e57cb539d3c",
+    "src/CoachBuilderToolbar.tsx": "a767efbf04fa6207e2ffbc1199d4a218c3221e7971d1a60ee1ab44a4ffb24acb",
     "src/CoachClientRemoval.tsx": "4f284ecc04d12fa6eb210d0b398c60d691f1ba9ce9a561d0a87800fdcb5ca780",
     "src/CoachConvertPercentDialog.tsx": "8ef118d630cd20c732cced391a68c3751d6a73b3a2cd641093a3349b0ef0f9aa",
     "src/CoachCycleDraftWorkspace.tsx": "bc47e963da94ecaa67f239349d7531bc5d40e4bca77714cd3c0137d952512e2e",
@@ -107,8 +107,8 @@
     "src/powerlift-trend.css": "0cf56f2246f56e36dffd9dac3e55bd8734ce7f4fd4b7de049ab30317e5c00f76",
     "src/PowerliftTrend.tsx": "ac990cf9860f723f016040968d85ed6e3328d72a4077c4c49ee23199a852210f",
     "src/ProgramPublicationDetails.tsx": "d68b78fa0f12752cfd50988b9c29ec2c3050815cdab971ef93bf287a84ca4311",
-    "src/review/coach-sheet-editor-proof.css": "0a163052dd50b46ba72ada1c3572f243918be9c86a68987c8d8ac70b9be18735",
-    "src/review/CoachSheetEditorProof.tsx": "039fc7c59897ade2c5571470884a2ce3f2c704ae628709fb5c13ced6a8bde6cb",
+    "src/review/coach-sheet-editor-proof.css": "4a97e331d6e430bb33949d51104e599c2209a51f9642a7d916b31e2c6fbbd794",
+    "src/review/CoachSheetEditorProof.tsx": "24701d505bdef171e14db55341491b7935abd5cf72b0907d73b7016b2da9a2ab",
     "src/review/local-api.ts": "ed57c5e2490136046e42f577c54fb665af5619a16573ba4d309b0171263cb8be",
     "src/review/local-model.ts": "cc854598316184df7d7762b4d4e4bbeb0bb3864c145e181886062e3e48bfe787",
     "src/rich-day-compact.css": "a645961a961de6cfa90f25f416011555c22a92c56cc91dab6ea5a6e41d05df9c",

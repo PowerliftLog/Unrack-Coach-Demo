@@ -373,6 +373,7 @@ export type CoachSheetActions = {
   openSettings(options?: { focusName?: boolean }): void
   jumpToDay(index: number): void
   zoom(direction: -1 | 1): void
+  toggleFullScreen(): void
   openPastWeights(): void
   openConvert(): void
   save(): Promise<boolean>
@@ -382,6 +383,7 @@ export type CoachSheetActions = {
 
 export type CoachSheetToolbarState = {
   zoom: number
+  fullScreen: boolean
   days: string[]
   unit: Intake['unit']
   settingsOpen: boolean
@@ -417,6 +419,7 @@ export default function CoachSheetEditorProof({ initialDraft, cycleId, initialCl
   const [activeIntake, setActiveIntake] = useState<Intake>(previous.current?.intake || { ...sample, start: localPersistence ? sample.start : nextMondayLocal(), client: initialClientId || '' })
   const [counts, setCounts] = useState<Record<string, number>>(previous.current?.counts || initialCounts(sample))
   const [sheets, setSheets] = useState<Sheet[] | null>(previous.current?.sheets || null)
+  const [fullScreen, setFullScreen] = useState(false)
   const liveCycleName = twoScreen && Boolean(sheets)
   const editSettings = liveCycleName && !onBuildDraft
   const showStructure = liveCycleName && !readOnly
@@ -618,6 +621,25 @@ export default function CoachSheetEditorProof({ initialDraft, cycleId, initialCl
     observer.observe(grid)
     return () => { observer.disconnect(); if (frame) cancelAnimationFrame(frame) }
   }, [twoScreen, Boolean(sheets)]) // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => {
+    if (!fullScreen) return
+    function exitOnEscape(event: KeyboardEvent) {
+      if (event.key !== 'Escape' || document.querySelector('dialog[open], .cse-card')) return
+      const editorOpen = Array.from(document.querySelectorAll<HTMLElement>('.cse-grid .luckysheet-input-box'))
+        .some(box => box.style.zIndex === '19')
+      if (!editorOpen) setFullScreen(false)
+    }
+    document.addEventListener('keydown', exitOnEscape, true)
+    return () => document.removeEventListener('keydown', exitOnEscape, true)
+  }, [fullScreen])
+  const previousFullScreen = useRef(fullScreen)
+  useEffect(() => {
+    if (previousFullScreen.current === fullScreen) return
+    previousFullScreen.current = fullScreen
+    // The width observer can miss a change in grid height.
+    const frame = requestAnimationFrame(() => window.dispatchEvent(new Event('resize')))
+    return () => cancelAnimationFrame(frame)
+  }, [fullScreen])
   function jumpToDay(index: number) {
     try { workbook.current?.scroll({ targetColumn: index * 5 }) } catch { /* Jumping never blocks editing. */ }
   }
@@ -1460,6 +1482,7 @@ export default function CoachSheetEditorProof({ initialDraft, cycleId, initialCl
     },
     jumpToDay,
     zoom: changeZoom,
+    toggleFullScreen: () => { if (twoScreen && hasSheet) setFullScreen(value => !value) },
     openPastWeights: () => { if (selectedExercise) setCardOpen(true) },
     openConvert,
     save,
@@ -1469,11 +1492,11 @@ export default function CoachSheetEditorProof({ initialDraft, cycleId, initialCl
   useEffect(() => {
     if (!twoScreen || !onToolbarState) return
     onToolbarState(hasSheet ? {
-      zoom: Math.round(zoom * 100), days: activeIntake.days, unit: activeIntake.unit, settingsOpen, dirty: unsaved,
+      zoom: Math.round(zoom * 100), fullScreen, days: activeIntake.days, unit: activeIntake.unit, settingsOpen, dirty: unsaved,
       saving, publishing: publishing || publishBusy, problemCount, readyCount, hasPercentCells,
       selectedExercise, pastWeightsOpen: cardOpen, canPublish, publishBlocked,
     } : null)
-  }, [twoScreen, onToolbarState, hasSheet, zoom, activeIntake.days, activeIntake.unit, settingsOpen, unsaved, saving, publishing,
+  }, [twoScreen, onToolbarState, hasSheet, zoom, fullScreen, activeIntake.days, activeIntake.unit, settingsOpen, unsaved, saving, publishing,
     publishBusy, problemCount, readyCount, hasPercentCells, selectedExercise, cardOpen, canPublish, publishBlocked])
 
   function exerciseCard() {
@@ -1631,7 +1654,8 @@ export default function CoachSheetEditorProof({ initialDraft, cycleId, initialCl
         'Draft saved to Coach storage.', 'Draft saved in this browser. Reload to check it reopens.',
       ].includes(message) && <p className="ccd-toolbar-notice" ref={statusRef} role="status">{message}</p>}
       {twoScreen && !readOnly && !check.hasPrescriptions && <p className="cse-examples cse-empty-examples">{prescriptionExamples}</p>}
-      <div className="cse-split" style={workspace && gridHeight ? { height: gridHeight, minHeight: 0 } : undefined}>
+      <div className={`cse-split${fullScreen ? ' cse-fullscreen' : ''}`} style={!fullScreen && workspace && gridHeight ? { height: gridHeight, minHeight: 0 } : undefined}>
+        {fullScreen && <button type="button" className="cse-fullscreen-exit" onClick={() => setFullScreen(false)}>Exit full screen</button>}
         {grid}
         {exercisePanel()}
       </div>
