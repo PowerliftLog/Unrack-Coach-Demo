@@ -1,0 +1,21 @@
+.lf-cards { --lf-series: var(--gold, var(--accent)); display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 190px), 1fr)); gap: 10px; }
+.lf-card { min-width: 0; padding: 12px 12px 8px; border: 1px solid var(--border); border-radius: 8px; background: var(--surface-subtle, var(--surface)); }
+.lf-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 8px; }
+.lf-head h3 { margin: 0; color: var(--text); font: 700 18px/1.2 'Barlow Condensed', system-ui, sans-serif; }
+.lf-current { display: grid; justify-items: end; text-align: right; }
+.lf-current strong { color: var(--text); font: 750 22px/1 'Barlow Condensed', system-ui, sans-serif; }
+.lf-current strong span { color: var(--text-muted); font-size: 12px; font-weight: 600; }
+.lf-current small { margin-top: 2px; color: var(--text-muted); font: 600 9px/1.2 'IBM Plex Mono', ui-monospace, monospace; letter-spacing: .06em; text-transform: uppercase; }
+.lf-pills { display: flex; flex-wrap: wrap; gap: 4px; margin: 10px 0 4px; padding-bottom: 6px; border-bottom: 1px solid var(--border); }
+.lf-pills button { min-width: 0; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; padding: 5px 9px; border: 1px solid transparent; border-bottom-width: 2px; border-radius: 6px 6px 2px 2px; background: transparent; color: var(--text-muted); font: 700 10px/1.3 'IBM Plex Mono', ui-monospace, monospace; letter-spacing: .04em; text-transform: uppercase; cursor: pointer; }
+.lf-pills button:hover { color: var(--text); }
+.lf-pills button[aria-selected='true'] { border-color: var(--border) var(--border) var(--lf-series); background: var(--surface); color: var(--text); }
+.lf-chart { display: block; width: 100%; height: auto; overflow: visible; }
+.lf-grid { stroke: var(--border); stroke-width: 1; }
+.lf-best { stroke: var(--lf-series); stroke-width: 1; stroke-dasharray: 4 4; opacity: .55; }
+.lf-area { fill: var(--lf-series); opacity: .08; }
+.lf-line { fill: none; stroke: var(--lf-series); stroke-width: 2.25; stroke-linejoin: round; stroke-linecap: round; }
+.lf-point { fill: var(--surface); stroke: var(--lf-series); stroke-width: 2; }
+.lf-axis { fill: var(--text-muted); font: 9px 'IBM Plex Mono', ui-monospace, monospace; }
+.lf-empty { margin: 14px 0 8px; color: var(--text-muted); font-size: 12px; }
+.lf-foot { margin: 2px 0 0; color: var(--text-muted); font: 600 10px/1.4 'IBM Plex Mono', ui-monospace, monospace; text-align: right; }

@@ -119,24 +119,35 @@ export function recentWorkoutRows(recent: CoachAthleteRecentWorkoutsV1) {
   return recent.items.slice(0, 5)
 }
 
+function liftTrend(name: string, points: PowerliftSeries['points']) {
+  const ordered = points
+    .filter(point => Number.isFinite(point.estimated1rm) && point.estimated1rm >= 0 && Number.isFinite(Date.parse(point.date)))
+    .sort((a, b) => Date.parse(a.date) - Date.parse(b.date))
+  const first = ordered[0]
+  const last = ordered.at(-1)
+  const change = last && ordered.length > 1 ? last.estimated1rm - first.estimated1rm : null
+  const values = ordered.map(point => point.estimated1rm)
+  const low = Math.min(...values)
+  const range = Math.max(...values) - low
+  const start = first ? Date.parse(first.date) : 0
+  const elapsed = last ? Date.parse(last.date) - start : 0
+  const sparkline = ordered.map(point => ({
+    x: elapsed ? 3 + 74 * (Date.parse(point.date) - start) / elapsed : 40,
+    y: range ? 24 - 20 * (point.estimated1rm - low) / range : 14,
+  }))
+  return { name, current: last?.estimated1rm ?? null, change, sparkline }
+}
+
+const familyLabel = { squat: 'Squat', bench: 'Bench', deadlift: 'Deadlift' } as const
+
+/** One tile per lift family, like the athlete app's Metrics cards: the competition lift and each logged
+ *  variation keep their own trend; `lifts` lists those with data, competition lift first. */
 export function strengthTiles(series: PowerliftSeries[]) {
-  return series.map(({ lift, name, points }) => {
-    const ordered = points
-      .filter(point => Number.isFinite(point.estimated1rm) && point.estimated1rm >= 0 && Number.isFinite(Date.parse(point.date)))
-      .sort((a, b) => Date.parse(a.date) - Date.parse(b.date))
-    const first = ordered[0]
-    const last = ordered.at(-1)
-    const change = last && ordered.length > 1 ? last.estimated1rm - first.estimated1rm : null
-    const values = ordered.map(point => point.estimated1rm)
-    const low = Math.min(...values)
-    const range = Math.max(...values) - low
-    const start = first ? Date.parse(first.date) : 0
-    const elapsed = last ? Date.parse(last.date) - start : 0
-    const sparkline = ordered.map(point => ({
-      x: elapsed ? 3 + 74 * (Date.parse(point.date) - start) / elapsed : 40,
-      y: range ? 24 - 20 * (point.estimated1rm - low) / range : 14,
-    }))
-    return { lift, name, current: last?.estimated1rm ?? null, change, sparkline }
+  return series.map(({ lift, name, points, variations = [] }) => {
+    const comp = liftTrend(name, points)
+    const lifts = [comp, ...[...variations].sort((a, b) => a.name.localeCompare(b.name)).map(variation => liftTrend(variation.name, variation.points))]
+      .filter(item => item.current !== null)
+    return { lift, name, family: familyLabel[lift], current: comp.current, change: comp.change, sparkline: comp.sparkline, lifts }
   })
 }
 

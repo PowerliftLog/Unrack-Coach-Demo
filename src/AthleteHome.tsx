@@ -2,7 +2,8 @@ import { useCallback, useEffect, useId, useMemo, useState, type ReactNode } from
 import { AthleteBuilderLink } from './CoachShell'
 import { powerliftSeries } from './ClientOverview'
 import { CoachNotes } from './CoachNotes'
-import { PowerliftTrend, type PowerliftSeries } from './PowerliftTrend'
+import { LiftFamilyCards } from './LiftFamilyCards'
+import type { PowerliftSeries } from './PowerliftTrend'
 import type { AthleteScheduleWorkout } from './AthleteSchedulePanel'
 import { calendarWeeks, createWeekExerciseReader, currentCycleWorkouts, recentWorkoutRows, strengthTiles, type AthleteHomeAssignmentApi, type AthleteHomeCycle } from './lib/athlete-home-data'
 import type { CoachAthleteActivityPageV1, CoachOverviewApi, CoachRecentActivityCursorV1, CoachRecentActivityItemV1, PercentageProgrammingApi } from './lib/coach-api'
@@ -225,42 +226,14 @@ function Strength({ scope, overviewVisible }: { scope: AthleteScope; overviewVis
   const [seen, setSeen] = useState(overviewVisible)
   useEffect(() => { if (overviewVisible) setSeen(true) }, [overviewVisible])
   const [result, retry] = useAthleteRead(scope, readStrength, seen)
-  const [expanded, setExpanded] = useState(false)
-  const chartId = useId()
   const series: PowerliftSeries[] = result.status === 'ready' ? result.data : []
-  const tiles = strengthTiles(series)
-  const hasSets = tiles.some(tile => tile.current !== null)
+  const hasSets = strengthTiles(series).some(tile => tile.lifts.length > 0)
   return <section className="ah-card" aria-label="Strength trend">
     <header className="ah-card-head">
       <div><h2>Strength trend</h2>{hasSets && <p className="ah-meta">Estimated 1RM</p>}</div>
-      {hasSets && <button type="button" className="ah-button" aria-expanded={expanded} aria-controls={chartId}
-        onClick={() => setExpanded(value => !value)}>{expanded ? 'Hide chart' : 'Show chart'}</button>}
     </header>
     {result.status !== 'ready' ? <SectionStatus status={result.status} label="strength data" retry={retry} />
-      : hasSets ? <div className="ah-strength-grid">
-        {tiles.map(({ lift, name, current, change, sparkline }) => {
-          const end = sparkline.at(-1)
-          return <div key={lift} className="ah-strength-tile">
-            <h3>{name}</h3>
-            {current === null || !end ? <p className="ah-empty">No logged sets.</p> : <>
-              <p className="ah-strength-value"><strong>{weight.format(current)}</strong> lb</p>
-              <div className="ah-strength-foot">
-                {change === null ? <span className="ah-meta">1 session</span> :
-                  <span className="ah-change" data-direction={Math.sign(change)} title="Change over the displayed sessions">
-                    {change > 0 ? '+' : ''}{weight.format(change)} lb
-                  </span>}
-                <svg className="ah-sparkline" viewBox="0 0 80 28" aria-hidden="true">
-                  <polyline points={sparkline.map(({ x, y }) => `${x},${y}`).join(' ')} />
-                  <circle cx={end.x} cy={end.y} r="2.6" />
-                </svg>
-              </div>
-            </>}
-          </div>
-        })}
-      </div> : <p className="ah-empty">No strength data yet.</p>}
-    <div id={chartId} className="ah-full-chart" hidden={!expanded || !hasSets}>
-      {expanded && hasSets && <PowerliftTrend series={series} />}
-    </div>
+      : hasSets ? <LiftFamilyCards series={series} /> : <p className="ah-empty">No strength data yet.</p>}
   </section>
 }
 
