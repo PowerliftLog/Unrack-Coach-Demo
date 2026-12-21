@@ -125,7 +125,7 @@ function RestartDialog({ restart, write, athleteName, onClose }: {
   onClose(): void
 }) {
   const titleId = useId()
-  const [today] = useState(() => phoenixDate.format())
+  const [today] = useState(() => phoenixDate.format(Date.now()))
   const [review, setReview] = useState<CoachExcelNextCyclePreviewSummary | null>(null)
   const [date, setDate] = useState('')
   const [error, setError] = useState('')

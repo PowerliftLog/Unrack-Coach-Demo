@@ -1,4 +1,4 @@
-import { localToday, shortDate } from './lib/local-date'
+import { dateTime, localToday, shortDate } from './lib/local-date'
 import { useEffect, useId, useRef, useState, type FormEvent } from 'react'
 import { ManualTabList } from './ManualTabList'
 import { MaxReportInbox } from './MaxReportInbox'
@@ -395,7 +395,7 @@ function AthleteProfile({
     <h4>Athlete-confirmed singles awaiting coach review</h4>
     {pendingCandidates.map(candidate => <article key={candidate.id} className="athlete-max-card">
       <strong>{liftName(candidate.exercise_id)} · {candidate.value} {candidate.unit}</strong>
-      <p>Reported {new Date(candidate.created_at).toLocaleString()}{candidate.actual_rpe === null ? '' : ` · RPE ${candidate.actual_rpe}`}. Athlete confirmed this result; it has not changed the programming max.</p>
+      <p>Reported {dateTime(candidate.created_at)}{candidate.actual_rpe === null ? '' : ` · RPE ${candidate.actual_rpe}`}. Athlete confirmed this result; it has not changed the programming max.</p>
       <button type="button" className="button outline" disabled={busy || !maxDate}
         onClick={() => void saveMax(candidate.exercise_id, candidate.value, candidate.unit, 'workout_approval', candidate.id)}>Approve as tested 1RM</button>{' '}
       {api.dismissProgrammingMaxCandidateV1 && <button type="button" className="button quiet" disabled={busy}

@@ -6,8 +6,9 @@ import type {
   CoachWorkoutActivityDetailV1,
 } from './lib/coach-api'
 import './activity-detail.css'
+import { dateTime } from './lib/local-date'
 
-const time = (value: string | null) => value === null ? 'Not recorded' : new Date(value).toLocaleString()
+const time = (value: string | null) => value === null ? 'Not recorded' : dateTime(value)
 const actual = (value: number | null, unit: string | null = null) => value === null
   ? <span className="activity-missing" aria-label="Not recorded">—</span>
   : <>{value}{unit ? ` ${unit}` : ''}</>

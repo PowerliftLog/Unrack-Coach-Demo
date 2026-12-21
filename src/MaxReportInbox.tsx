@@ -1,5 +1,6 @@
 import { useEffect, useId, useRef, useState } from 'react'
 import type { BacklogRevisionApi, CoachMaxReportV1 } from './lib/coach-api'
+import { dateTime } from './lib/local-date'
 
 type Cursor = { reported_at: string; report_id: string }
 export function MaxReportInbox({ api, gym, athlete = null, review = false, effectiveDate, selectedReportId, onOpen, onReviewed, onPendingCount, refreshKey = 0 }: {
@@ -74,9 +75,9 @@ export function MaxReportInbox({ api, gym, athlete = null, review = false, effec
     {review && <p>Reported values require approval before they can be used for programming.</p>}
     {error && <div role="alert"><p>{error}</p><button className="button outline" disabled={loading || Boolean(busy)} onClick={() => void refresh.current()}>Retry reports</button></div>}
     <div className="max-report-list">{items.map(report => <article id={`${elementPrefix}-max-report-${report.report_id}`} tabIndex={-1} key={report.report_id}>
-      <div><strong>{report.athlete_name} · {report.exercise_name}</strong><span className="max-report-value">{report.value} {report.unit}</span><small>{report.source === 'workout_single' ? 'Athlete-confirmed workout single' : 'Athlete-reported profile 1RM'} · <time dateTime={report.reported_at}>{new Date(report.reported_at).toLocaleString()}</time></small></div>
+      <div><strong>{report.athlete_name} · {report.exercise_name}</strong><span className="max-report-value">{report.value} {report.unit}</span><small>{report.source === 'workout_single' ? 'Athlete-confirmed workout single' : 'Athlete-reported profile 1RM'} · <time dateTime={report.reported_at}>{dateTime(report.reported_at)}</time></small></div>
       {review ? <div className="max-report-actions"><button className="button primary" disabled={Boolean(busy) || !effectiveDate} onClick={() => void act(report, 'approve')}>{busy === report.report_id ? 'Saving…' : 'Approve as tested 1RM'}</button><button className="button outline" disabled={Boolean(busy)} onClick={() => void act(report, 'dismiss')}>Dismiss report</button></div> : <button className="button outline" aria-label={`Review ${report.athlete_name} ${report.exercise_name} report`} onClick={() => onOpen?.(report)}>Review</button>}
-      {review && report.workout && <details><summary>Reported workout set</summary><p>{report.workout.workout_title ?? 'Workout'} · Set {report.workout.set_number}: {report.value} {report.unit} × {report.workout.actual_reps}{report.actual_rpe === null ? '' : ` · RPE ${report.actual_rpe}`}</p>{report.workout.performed_at && <time dateTime={report.workout.performed_at}>{new Date(report.workout.performed_at).toLocaleString()}</time>}</details>}
+      {review && report.workout && <details><summary>Reported workout set</summary><p>{report.workout.workout_title ?? 'Workout'} · Set {report.workout.set_number}: {report.value} {report.unit} × {report.workout.actual_reps}{report.actual_rpe === null ? '' : ` · RPE ${report.actual_rpe}`}</p>{report.workout.performed_at && <time dateTime={report.workout.performed_at}>{dateTime(report.workout.performed_at)}</time>}</details>}
     </article>)}</div>
     {more && <button className="button outline" disabled={loading || Boolean(busy)} onClick={() => void loadMore.current()}>Load more reports</button>}
   </section>

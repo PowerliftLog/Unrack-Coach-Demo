@@ -21,7 +21,7 @@
 .hub-summary small{font:12px/1.4 var(--hub-sans);letter-spacing:0}
 .hub-session{min-height:68px;padding:15px 0}
 .hub-session:last-of-type{border-bottom:1px solid var(--border)}
-.hub-session [data-outcome=skipped]{color:var(--amber)}
+.hub-session [data-outcome=skipped]{color:var(--text-muted)}
 .hub-main .athlete-schedule-panel{margin-bottom:16px;border-radius:8px}
 .client-hub :is(.button,.athlete-schedule-panel button,.athlete-schedule-panel select){font-family:var(--hub-sans);font-weight:500}
 .client-hub .athlete-schedule-panel :is(h2,h3,strong){font-family:var(--hub-sans);font-weight:500;letter-spacing:-.2px}

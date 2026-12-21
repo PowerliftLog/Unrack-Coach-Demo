@@ -33,7 +33,7 @@
 .athlete-schedule-panel .athlete-schedule-workout h4 { margin: 8px 0 0; font-size: 17px; line-height: 1.2; font-weight: 700; }
 .athlete-schedule-panel .athlete-schedule-state { font: 10px/1.4 'IBM Plex Mono', monospace; color: var(--text-muted); }
 .athlete-schedule-panel .athlete-schedule-workout[data-state=completed] .athlete-schedule-state { color: var(--green); }
-.athlete-schedule-panel .athlete-schedule-workout[data-state=in_progress] .athlete-schedule-state { color: var(--amber); }
+.athlete-schedule-panel .athlete-schedule-workout[data-state=in_progress] .athlete-schedule-state { color: var(--accent); }
 .athlete-schedule-panel .athlete-schedule-program { margin: 6px 0 0; color: var(--text-muted); font-size: 12px; line-height: 1.4; }
 .athlete-schedule-panel .athlete-schedule-moved { margin: 12px 0 0; font-size: 13px; font-weight: 700; line-height: 1.5; }
 .athlete-schedule-panel .athlete-schedule-moved span { color: var(--text-muted); font-size: 12px; font-weight: 500; }
