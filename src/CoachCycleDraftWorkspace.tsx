@@ -1269,7 +1269,7 @@ function DraftWorkspace({ excelBetaReview, workoutResetApi, api, ownerSubject, g
     onConflict={() => { resetReview(); setBlocked(true); setMessage('The saved draft or current program changed. Your edits remain here. Reload the saved draft before previewing again.') }}
     onAccessEnded={allowRecovery => { open(null); edits.current = null; pending.current = null; setDrafts([]); setBetaRecoveryOnly(Boolean(allowRecovery)); setFatal(true) }} />
   const resultBanner = published && <div className="ccd-published" role="status"><span aria-hidden="true">✓</span><p>{published}</p>{!twoScreen && <button className="ccd-quiet" onClick={() => setDrawer(true)}>Details</button>}<button className="ccd-quiet" aria-label="Dismiss" onClick={() => setPublished('')}>×</button></div>
-  if (fatal) return <section className="ccd-workspace"><p role="alert">Draft access ended. Sign in again or return to your client list.</p><button onClick={onBack}>Back to clients</button>{betaRecoveryOnly && betaReview}</section>
+  if (fatal) return <section className="ccd-workspace">{twoScreen && <header className="ccb-header"><h1>{athleteName}</h1></header>}<p role="alert">Draft access ended. Sign in again or return to your client list.</p><button onClick={onBack}>Back to clients</button>{betaRecoveryOnly && betaReview}</section>
   return <section className={twoScreen ? "ccd-workspace ccd-two-screen" : "ccd-workspace"} aria-label="Private cycle drafts">
     {modal}
     {twoScreen && confirmDialog}

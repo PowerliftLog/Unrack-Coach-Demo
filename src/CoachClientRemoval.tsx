@@ -4,7 +4,7 @@ import { CoachApiError, type October18CoachApi, type CoachClientRemovalContextV1
 import { useErasedAthleteDrafts } from './lib/use-erased-athlete-drafts'
 
 const failure = (cause: unknown) => cause instanceof CoachApiError && (cause.status === 404 || cause.code === 'feature_unavailable') ? 'Client removal is unavailable while the workspace update finishes. Retry shortly.' : cause instanceof Error ? cause.message : 'The client change could not be confirmed. Retry the same request.'
-export function CoachClientRemoval({ api, gym, client, onClose, onChanged }: { api: Partial<October18CoachApi>; gym: string; client: { athlete: string; name: string } | null; onClose(): void; onChanged(): void }) {
+export function CoachClientRemoval({ api, gym, client, onClose, onChanged }: { api: Partial<October18CoachApi>; gym: string; client: { athlete: string; name: string } | null; onClose(): void; onChanged(change: { athlete: string; removed: boolean }): void }) {
   const [items, setItems] = useState<CoachRemovedClientsV1['items']>([]), [cursor, setCursor] = useState<string | null>(null)
   const [selected, setSelected] = useState(client), [context, setContext] = useState<CoachClientRemovalContextV1 | null>(null)
   const erasedDrafts = useErasedAthleteDrafts(gym, selected ? undefined : api.getCoachErasedAthleteDraftsV2)
@@ -30,12 +30,12 @@ export function CoachClientRemoval({ api, gym, client, onClose, onChanged }: { a
   const apply = async () => {
     if (!selected || !context || !api.setCoachClientRemovedV1 || inFlight.current) return
     const token = epoch.current
-    attempt.current ??= { request_id: crypto.randomUUID(), gym, athlete: selected.athlete, expected_membership_state: context.membership_state, expected_pairing_epoch: context.pairing_epoch, removed: !context.removed }
+    const input = attempt.current ??= { request_id: crypto.randomUUID(), gym, athlete: selected.athlete, expected_membership_state: context.membership_state, expected_pairing_epoch: context.pairing_epoch, removed: !context.removed }
     inFlight.current = true; setBusy(true); setError(null)
     try {
-      await api.setCoachClientRemovedV1(attempt.current)
+      await api.setCoachClientRemovedV1(input)
       if (token !== epoch.current) return
-      attempt.current = null; onChanged(); onClose()
+      attempt.current = null; onChanged(input); onClose()
     } catch (cause) {
       if (token !== epoch.current) return
       setError(failure(cause))

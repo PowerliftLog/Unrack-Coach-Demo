@@ -137,12 +137,16 @@ export default function ConnectedCoachApp(props: Props) {
   return <>{props.theme && props.onToggleTheme && <div className="connected-theme-control"><ThemeToggle theme={props.theme} onToggle={props.onToggleTheme} /></div>}{workspace}</>
 }
 
-function Phase55CapabilityUnavailable({ onSignOut, onRetry }: { onSignOut(): void; onRetry?: () => void }) {
-  return <main className="connected-app approved-home phase55-unavailable"><section className="signin-panel" role="status"><p className="eyebrow">WORKSPACE UPDATE</p><h1>Calendar update unavailable</h1><p>Your coach workspace is updating. Please retry shortly; program changes are unavailable until the calendar update is complete.</p>{onRetry && <button className="button outline" onClick={onRetry}>Retry</button>}<button className="text-button" onClick={onSignOut}>Sign out</button></section></main>
+function Phase55CapabilityUnavailable({ onSignOut, onRetry, retryDisabled }: { onSignOut(): void; onRetry?: () => void; retryDisabled?: boolean }) {
+  return <main className="connected-app approved-home phase55-unavailable"><section className="signin-panel" role="status"><p className="eyebrow">WORKSPACE UPDATE</p><h1>Calendar update unavailable</h1><p>Your coach workspace is updating. Please retry shortly; program changes are unavailable until the calendar update is complete.</p>{onRetry && <button className="button outline" disabled={retryDisabled} onClick={onRetry}>Retry</button>}<button className="text-button" onClick={onSignOut}>Sign out</button></section></main>
 }
 
 function Phase55Dashboard({ cycleExcelBetaReview, coachDisplayName, onCoachNameSaved, api, cycleDraftApi, libraryTemplateApi, cycleOwnerSubject, dashboardApi, lifecycleApi, programArchiveApi, activityApi, pairingApi, correctionsApi, phase54Api, onSignOut }: CyclePreviewV2Props & { coachDisplayName?: string; onCoachNameSaved?(value: string): void; api: ConnectedCoachApiV4 & Partial<PercentageProgrammingApi & CoachOverviewApi & OwnerOnboardingApi & October18CoachApi & CoachWorkoutResetApi>; libraryTemplateApi?: CoachLibraryTemplateApi | null; cycleDraftApi: ReturnType<typeof createCoachCycleDraftApi> | null; dashboardApi: Phase55DashboardReadsApi; lifecycleApi: Phase55AssignmentLifecycleApi; programArchiveApi: Phase6ProgramArchiveApi | null; activityApi: Phase9ActivityApi | null; pairingApi: PwaPairingCoachApi | null; correctionsApi: Phase5CorrectionApi | null; phase54Api: Phase5CorrectionApi | null; onSignOut(): void }) {
   type RosterPage = CoachDashboardRosterPageV1 | CoachDashboardRosterPageV2 | CoachDashboardRosterPageV4
+  type RosterGroup = 'needs_programming' | 'current_clients'
+  type ScopedRosterPage = { gym: string; page: RosterPage }
+  type RosterRead = { scoped: ScopedRosterPage; isCurrent(): boolean; acceptAuthority(): void }
+  const rosterGroups = ['needs_programming', 'current_clients'] as const
   const twoScreen = import.meta.env.VITE_COACH_TWO_SCREEN === 'enabled'
   const [rosterV4Unavailable, setRosterV4Unavailable] = useState(false)
   const [gyms, setGyms] = useState<Awaited<ReturnType<ConnectedCoachApiV4['getCoachNavigationGymsV4']>>['items']>([])
@@ -150,11 +154,22 @@ function Phase55Dashboard({ cycleExcelBetaReview, coachDisplayName, onCoachNameS
   const [gymToken, setGymToken] = useState<CoachNavigationGymsReadToken | null>(null)
   const [gymsMore, setGymsMore] = useState(false)
   const [gym, setGym] = useState<string | null>(null)
-  const [needs, setNeeds] = useState<RosterPage | null>(null)
-  const [current, setCurrent] = useState<RosterPage | null>(null)
+  const [rosterPages, setRosterPages] = useState<Partial<Record<RosterGroup, ScopedRosterPage>>>({})
+  const rosterPage = (group: RosterGroup) => {
+    const scoped = rosterPages[group]
+    return scoped && scoped.gym === gym ? scoped.page : null
+  }
+  const needs = rosterPage('needs_programming')
+  const current = rosterPage('current_clients')
   const [search, setSearch] = useState({ needs: '', current: '' })
   const [rosterFilter, setRosterFilter] = useState<'all' | 'needs_programming' | 'draft' | 'programmed'>('all')
   const [pending, setPending] = useState({ needs_programming: false, current_clients: false })
+  const [rosterRefresh, setRosterRefresh] = useState<{ gym: string } | null>(null)
+  const refreshingRoster = rosterRefresh?.gym === gym
+  const [rosterFailures, setRosterFailures] = useState<Partial<Record<RosterGroup, 'page' | 'more' | null>> & { refresh?: boolean }>({})
+  const rosterPaginationBlocked = refreshingRoster || rosterFailures.refresh === true
+  const [workspaceLoadFailed, setWorkspaceLoadFailed] = useState(false)
+  const [workspaceLoading, setWorkspaceLoading] = useState(false)
   const [plansFor, setPlansFor] = useState<string | null>(null)
   const [plans, setPlans] = useState<CoachDashboardAssignmentsPageV1 | CoachDashboardAssignmentsPageV2 | null>(null)
   const planDates = useProgramPublicationMetadata(api as Partial<BacklogRevisionApi>, gym ?? '', plansFor ?? '', [...new Set(plans?.items.map(plan => plan.program_id).filter((id): id is string => Boolean(id)) ?? [])])
@@ -212,8 +227,8 @@ function Phase55Dashboard({ cycleExcelBetaReview, coachDisplayName, onCoachNameS
   const newShellDraft = useRef<{ gym: string; athlete: string; id: string } | null>(null)
   const [shellTemplate, setShellTemplate] = useState<(OpenLibraryTemplate & { gym: string; mount: string }) | null>(null)
   const shellSelection = useRef<{ gym: string; athlete: ShellAthlete } | null>(null)
-  const profileWorkspace = useRef(gym)
-  profileWorkspace.current = gym
+  const activeGym = useRef(gym)
+  activeGym.current = gym
   const [shellRoute, setShellRoute, withShellLeaveGuard] = useCoachShellRoute(twoScreen, leaveShellScreen)
   const onOverviewDirty = useCallback((value: boolean) => { overviewDirty.current = value }, [])
 
@@ -272,16 +287,18 @@ function Phase55Dashboard({ cycleExcelBetaReview, coachDisplayName, onCoachNameS
   const unsupported = (cause: unknown) => cause instanceof CoachApiError && cause.code === 'request_rejected' && cause.status === 404
   const dashboardChanged = (cause: unknown) => cause instanceof CoachApiError && cause.code === 'dashboard_read_changed'
   const normalizedSearch = (value: string) => value.trim().replace(/\s+/gu, ' ').toLocaleLowerCase('en-US') || null
-  const setGroupPage = (group_kind: 'needs_programming' | 'current_clients', page: RosterPage | null) => { if (group_kind === 'needs_programming') setNeeds(page); else setCurrent(page) }
-  const loadGroup = async (group_kind: 'needs_programming' | 'current_clients', query: string | null, more = false, prior: RosterPage | null = null, restart = true) => {
-    if (!gym) return
-    const generation = ++groupGeneration.current[group_kind]
+  const setGroupPage = (group: RosterGroup, scoped: ScopedRosterPage | undefined) =>
+    setRosterPages(pages => ({ ...pages, [group]: scoped }))
+  const loadGroup = async (group_kind: RosterGroup, query: string | null, more = false, prior: RosterPage | null = null, restart = true, refresh = false): Promise<RosterRead | undefined> => {
     const requestGym = gym
     const requestQuery = query
-    if (groupQuery.current[group_kind] !== requestQuery) return
+    if (!requestGym || activeGym.current !== requestGym || groupQuery.current[group_kind] !== requestQuery) return
     const usablePrior = more && prior?.dashboard_read_token.search_text === requestQuery ? prior : null
-    if (more && !usablePrior) return
+    if (more && (rosterPaginationBlocked || pending[group_kind] || !usablePrior)) return
+    const generation = ++groupGeneration.current[group_kind]
+    const isCurrent = () => generation === groupGeneration.current[group_kind] && activeGym.current === requestGym && groupQuery.current[group_kind] === requestQuery
     setPending(current => ({ ...current, [group_kind]: true }))
+    if (twoScreen && !refresh) setRosterFailures(current => ({ ...current, [group_kind]: null }))
     try {
       const phase7Prior = usablePrior?.contract_version === 2 ? usablePrior : null
       const oct18Prior = usablePrior?.contract_version === 4 ? usablePrior : null
@@ -292,42 +309,75 @@ function Phase55Dashboard({ cycleExcelBetaReview, coachDisplayName, onCoachNameS
       let page: RosterPage
       if (api.getCoachDashboardRosterPageV4 && !rosterV4Unavailable) {
         try { page = await api.getCoachDashboardRosterPageV4({ gym: requestGym, group_kind, search_text: requestQuery, cursor: oct18Prior?.next_cursor ?? null, page_size: 20, expected_read_token: oct18Prior?.next_read_token ?? null }) }
-        catch (cause) { if (!unsupported(cause)) throw cause; setRosterV4Unavailable(true); if (more && oct18Prior) { setGroupPage(group_kind, null); void loadGroup(group_kind, requestQuery, false); return }; page = await legacyRead() }
+        catch (cause) {
+          if (!unsupported(cause)) throw cause
+          if (!isCurrent()) return
+          setRosterV4Unavailable(true)
+          if (more && oct18Prior && !twoScreen) { setGroupPage(group_kind, undefined); void loadGroup(group_kind, requestQuery, false); return }
+          page = await legacyRead()
+        }
       } else page = await legacyRead()
-      if (generation !== groupGeneration.current[group_kind] || gym !== requestGym || groupQuery.current[group_kind] !== requestQuery) return
-      for (const item of page.items) {
-        const key = phase55AuthorityKey(requestGym, item.athlete_id)
-        const promoted = promotedCurrentAuthority.current.get(key)
-        if (promoted && item.current_assignment_id === promoted) promotedCurrentAuthority.current.delete(key)
-      }
+      if (!isCurrent()) return
       const merged = usablePrior && usablePrior.contract_version === page.contract_version ? { ...page, items: [...usablePrior.items, ...page.items] } as RosterPage : page
-      setGroupPage(group_kind, merged)
+      const scoped = { gym: requestGym, page: merged }
+      const acceptAuthority = () => {
+        for (const item of page.items) {
+          const key = phase55AuthorityKey(requestGym, item.athlete_id)
+          const promoted = promotedCurrentAuthority.current.get(key)
+          if (promoted && item.current_assignment_id === promoted) promotedCurrentAuthority.current.delete(key)
+        }
+      }
+      if (refresh) return { scoped, isCurrent, acceptAuthority }
+      acceptAuthority()
+      setGroupPage(group_kind, scoped)
     } catch (cause) {
-      if (generation !== groupGeneration.current[group_kind]) return
-      if (unsupported(cause)) setCapabilityUnavailable(true)
-      else if (dashboardChanged(cause) && restart) { setGroupPage(group_kind, null); void loadGroup(group_kind, requestQuery, false, null, false) }
+      if (!isCurrent()) return
+      if (dashboardChanged(cause) && restart) {
+        if (!twoScreen && !refresh) setGroupPage(group_kind, undefined)
+        return await loadGroup(group_kind, requestQuery, false, null, false, refresh)
+      }
+      else if (unsupported(cause)) setCapabilityUnavailable(true)
+      else if (refresh) setRosterFailures(current => ({ ...current, refresh: true }))
+      else if (twoScreen) setRosterFailures(current => ({ ...current, [group_kind]: more ? 'more' : 'page' }))
       else setError(errorText(cause))
-    } finally { if (generation === groupGeneration.current[group_kind]) setPending(current => ({ ...current, [group_kind]: false })) }
+    } finally { if (isCurrent()) setPending(current => ({ ...current, [group_kind]: false })) }
   }
   const scheduleGroup = (group_kind: 'needs_programming' | 'current_clients', value: string) => {
     const query = normalizedSearch(value); groupQuery.current[group_kind] = query; groupGeneration.current[group_kind] += 1
     if (groupTimers.current[group_kind] !== null) window.clearTimeout(groupTimers.current[group_kind]!)
-    setGroupPage(group_kind, null); setPending(current => ({ ...current, [group_kind]: true }))
+    setGroupPage(group_kind, undefined); setPending(current => ({ ...current, [group_kind]: true }))
     groupTimers.current[group_kind] = window.setTimeout(() => { groupTimers.current[group_kind] = null; void loadGroup(group_kind, query) }, 250)
   }
-  const loadGyms = async (more = false, preserveGym: string | null = null) => {
-    const generation = more ? gymGeneration.current : ++gymGeneration.current; const expected = more ? gymToken : null
+  const loadGyms = async (more = false) => {
+    const generation = ++gymGeneration.current
+    const expected = more ? gymToken : null
+    setWorkspaceLoading(true)
     try {
-      const page = await api.getCoachNavigationGymsV4({ cursor: more ? gymCursor : null, page_size: 20, expected_read_token: expected })
+      let page = await api.getCoachNavigationGymsV4({ cursor: more ? gymCursor : null, page_size: 20, expected_read_token: expected })
       if (generation !== gymGeneration.current) return
-      if (expected && tokenKey(page.navigation_read_token) !== tokenKey(expected)) { setGyms([]); setGymCursor(null); setGymToken(null); setGymsMore(false); void loadGyms(false); return }
-      setGyms(current => more ? [...current.filter(item => !page.items.some(next => next.gym_id === item.gym_id)), ...page.items] : [...page.items, ...current.filter(item => item.gym_id === preserveGym && !page.items.some(next => next.gym_id === item.gym_id))])
+      if (expected && tokenKey(page.navigation_read_token) !== tokenKey(expected)) {
+        more = false
+        page = await api.getCoachNavigationGymsV4({ cursor: null, page_size: 20, expected_read_token: null })
+        if (generation !== gymGeneration.current) return
+      }
+      const selected = activeGym.current
+      setGyms(current => more ? [...current.filter(item => !page.items.some(next => next.gym_id === item.gym_id)), ...page.items] : [...page.items, ...current.filter(item => item.gym_id === selected && !page.items.some(next => next.gym_id === item.gym_id))])
       setGymCursor(page.next_cursor); setGymToken(page.navigation_read_token); setGymsMore(page.has_more)
-      if (!more) setGym(preserveGym ?? page.items[0]?.gym_id ?? null)
-    } catch (cause) { if (generation === gymGeneration.current) setError(errorText(cause)) }
+      if (!more && !selected) setGym(page.items[0]?.gym_id ?? null)
+      setWorkspaceLoadFailed(false)
+    } catch {
+      if (generation === gymGeneration.current) setWorkspaceLoadFailed(true)
+    } finally {
+      if (generation === gymGeneration.current) setWorkspaceLoading(false)
+    }
   }
-  useEffect(() => { void loadGyms(false); return () => { gymGeneration.current += 1; groupGeneration.current.needs_programming += 1; groupGeneration.current.current_clients += 1; Object.values(groupTimers.current).forEach(timer => { if (timer !== null) window.clearTimeout(timer) }) } }, [api, retryGeneration])
-  useEffect(() => { if (!gym) return; for (const group_kind of ['needs_programming', 'current_clients'] as const) { const query = normalizedSearch(group_kind === 'needs_programming' ? search.needs : search.current); groupQuery.current[group_kind] = query; groupGeneration.current[group_kind] += 1; setGroupPage(group_kind, null); setPending(current => ({ ...current, [group_kind]: true })); void loadGroup(group_kind, query) } }, [gym, retryGeneration])
+  useEffect(() => { void loadGyms(); return () => { gymGeneration.current += 1; groupGeneration.current.needs_programming += 1; groupGeneration.current.current_clients += 1; Object.values(groupTimers.current).forEach(timer => { if (timer !== null) window.clearTimeout(timer) }) } }, [api, retryGeneration])
+  useEffect(() => {
+    if (!gym) return
+    groupQuery.current = { needs_programming: normalizedSearch(search.needs), current_clients: normalizedSearch(search.current) }
+    if (needs || current || rosterFailures.refresh) void refreshDashboardGroups()
+    else for (const group of rosterGroups) void loadGroup(group, groupQuery.current[group])
+  }, [gym, retryGeneration])
   const openClientPlan = (item: CoachDashboardRosterPageV1['items'][number]) => {
     setError(null)
     setPlansView('working')
@@ -382,20 +432,46 @@ function Phase55Dashboard({ cycleExcelBetaReview, coachDisplayName, onCoachNameS
       else { setError(errorText(cause)); void loadPlans(false) }
     } finally { setPlansMutation(null) }
   }
-  const refreshDashboardGroups = () => {
-    for (const groupKind of ['needs_programming', 'current_clients'] as const) {
-      groupGeneration.current[groupKind] += 1; setGroupPage(groupKind, null)
-      void loadGroup(groupKind, groupQuery.current[groupKind], false)
+  const refreshDashboardGroups = async (removedAthlete?: string) => {
+    if (!gym || activeGym.current !== gym) return
+    if (removedAthlete) {
+      if (shellSelection.current?.gym === gym && shellSelection.current.athlete.item.athlete_id === removedAthlete) shellSelection.current = null
+      const removeFromPage = (scoped: ScopedRosterPage | undefined) => scoped?.gym === gym
+        ? { gym, page: { ...scoped.page, items: scoped.page.items.filter(item => item.athlete_id !== removedAthlete) } as RosterPage }
+        : scoped
+      setRosterPages(pages => ({
+        needs_programming: removeFromPage(pages.needs_programming),
+        current_clients: removeFromPage(pages.current_clients),
+      }))
+    }
+    // Keep both loaded groups until both replacements are ready for the same workspace and searches.
+    const refresh = { gym }
+    setRosterRefresh(refresh)
+    for (const group of rosterGroups) {
+      const timer = groupTimers.current[group]
+      if (timer !== null) window.clearTimeout(timer)
+      groupTimers.current[group] = null
+    }
+    try {
+      const [nextNeeds, nextCurrent] = await Promise.all(rosterGroups.map(group =>
+        loadGroup(group, groupQuery.current[group], false, null, true, true)))
+      if (!nextNeeds?.isCurrent() || !nextCurrent?.isCurrent()) return
+      nextNeeds.acceptAuthority()
+      nextCurrent.acceptAuthority()
+      setRosterPages({ needs_programming: nextNeeds.scoped, current_clients: nextCurrent.scoped })
+      setRosterFailures({})
+    } finally {
+      setRosterRefresh(current => current === refresh ? null : current)
     }
   }
   const removalDialog = removal && gym ? <CoachClientRemoval api={api} gym={gym} client={removal.client}
-    onClose={() => setRemoval(null)} onChanged={() => {
+    onClose={() => setRemoval(null)} onChanged={({ athlete, removed }) => {
       setOverviewFor(null)
       setOpening(null)
       setRemoval(null)
       setPlansFor(null)
-      if (twoScreen && removal.client?.athlete === shellRoute.athlete) setShellRoute({ ...shellRoute, athlete: null }, true)
-      refreshDashboardGroups()
+      if (twoScreen && removed && athlete === shellRoute.athlete) setShellRoute({ ...shellRoute, athlete: null }, true)
+      refreshDashboardGroups(removed ? athlete : undefined)
     }} /> : null
   const overviewClient=overviewFor ? [...(needs?.items??[]),...(current?.items??[])].find(item=>item.athlete_id===overviewFor.athlete_id)??overviewFor : null
   // The training cycle builder is reachable from the client header and from each roster row; both use this path.
@@ -469,7 +545,7 @@ function Phase55Dashboard({ cycleExcelBetaReview, coachDisplayName, onCoachNameS
     item.current_assignment?.program_name ?? ('resumable_plan' in item ? (item as CoachDashboardRosterItemV4).resumable_plan?.program_name : null) ?? null
   const filteredRoster = rosterClients.filter(entry => rosterFilter === 'all' || clientState(entry).key === rosterFilter)
   const clients = rosterClients.map(entry => entry.item)
-  const dashboardSearchPending = pending.needs_programming || pending.current_clients
+  const dashboardSearchPending = refreshingRoster || pending.needs_programming || pending.current_clients
   const selectedGym = gyms.find(item => item.gym_id === gym) ?? null
   const compatibleRosterSnapshots = Boolean(needs && current && ['principal_id','principal_lifecycle_key','principal_generation','gym_id','gym_lifecycle_key','gym_generation','materialization_generation','materialization_as_of_date','visibility_kind'].every(key => (needs.dashboard_read_token as unknown as Record<string, unknown>)[key] === (current.dashboard_read_token as unknown as Record<string, unknown>)[key]) && (needs.contract_version !== 2 || current.contract_version !== 2 || needs.dashboard_read_token.programming_snapshot === current.dashboard_read_token.programming_snapshot))
   const showWelcome = Boolean(compatibleRosterSnapshots && selectedGym && ['owner','admin'].includes(selectedGym.role) && needs && current && !dashboardSearchPending && !error && !needs.has_more && !current.has_more && needs.items.length === 0 && current.items.length === 0 && !search.needs.trim() && !search.current.trim() && rosterFilter === 'all')
@@ -483,7 +559,10 @@ function Phase55Dashboard({ cycleExcelBetaReview, coachDisplayName, onCoachNameS
     item: entry.item, status: clientState(entry), program: clientProgram(entry.item),
   })).sort((a, b) => a.item.roster_name.localeCompare(b.item.roster_name)) : []
   const knownAthlete = shellAthletes.find(entry => entry.item.athlete_id === shellRoute.athlete)
-  const canResolveAthlete = Boolean(gym && needs && current && !dashboardSearchPending && !error)
+  const rosterFailed = (!gym && workspaceLoadFailed) || rosterFailures.refresh === true || rosterGroups.some(group => Boolean(rosterFailures[group]))
+  const rosterRetryDisabled = gym ? dashboardSearchPending : workspaceLoading
+  const rosterLoading = !gymToken || dashboardSearchPending || Boolean(gym && (!needs || !current))
+  const canResolveAthlete = Boolean(gym && needs && current && !dashboardSearchPending && !error && !rosterFailed)
   const moreNeeds = Boolean(needs?.has_more && needs.next_cursor)
   const moreCurrent = Boolean(current?.has_more && current.next_cursor)
   // Keep the active editor mounted across roster refreshes while resolving its
@@ -510,7 +589,7 @@ function Phase55Dashboard({ cycleExcelBetaReview, coachDisplayName, onCoachNameS
       shellSelection.current = null
       setShellRoute({ ...shellRoute, athlete: null }, true)
     }
-  }, [twoScreen, gym, shellRoute, needs, current, dashboardSearchPending, error])
+  }, [twoScreen, gym, shellRoute, needs, current, dashboardSearchPending, error, rosterFailed])
 
   function changeWorkspace(nextGym: string) {
     if (!twoScreen) return openWorkspace(nextGym)
@@ -521,6 +600,7 @@ function Phase55Dashboard({ cycleExcelBetaReview, coachDisplayName, onCoachNameS
   }
 
   function openWorkspace(nextGym: string) {
+    activeGym.current = nextGym
     groupGeneration.current.needs_programming += 1
     groupGeneration.current.current_clients += 1
     for (const group of ['needs_programming', 'current_clients'] as const) {
@@ -529,8 +609,13 @@ function Phase55Dashboard({ cycleExcelBetaReview, coachDisplayName, onCoachNameS
       groupTimers.current[group] = null
     }
     plansGeneration.current += 1
-    setNeeds(null)
-    setCurrent(null)
+    setRosterPages({})
+    shellSelection.current = null
+    setRosterRefresh(null)
+    setOverviewFor(null)
+    setCycleDraftFor(null)
+    setRemoval(null)
+    setRosterFailures({})
     setPlansFor(null)
     setPlans(null)
     setOpening(null)
@@ -538,8 +623,12 @@ function Phase55Dashboard({ cycleExcelBetaReview, coachDisplayName, onCoachNameS
     setGym(nextGym)
   }
   const workspacePicker = <>
-      {gyms.length === 0 && !gymsMore ? <p className="phase4-workspace-name">{gymToken ? 'No accessible workspaces' : 'Loading workspaces…'}</p> : gyms.length === 1 && !gymsMore ? <p className="phase4-workspace-name"><span>Workspace</span><strong>{gyms[0].gym_name}</strong></p> : <label className="phase4-scope-picker">Gym<select aria-label="Select gym" value={gym ?? ''} onChange={event => changeWorkspace(event.target.value)}>{gyms.map(item => <option key={item.gym_id} value={item.gym_id}>{item.gym_name}</option>)}</select></label>}
-      {gymsMore && <button className="text-button" onClick={() => void loadGyms(true)}>Load more gyms</button>}
+      {gyms.length === 0 && !gymsMore ? <p className="phase4-workspace-name">{workspaceLoading || (!workspaceLoadFailed && !gymToken) ? 'Loading workspaces…' : workspaceLoadFailed ? "Couldn't load workspaces." : 'No accessible workspaces'}</p> : gyms.length === 1 && !gymsMore ? <p className="phase4-workspace-name"><span>Workspace</span><strong>{gyms[0].gym_name}</strong></p> : <label className="phase4-scope-picker">Gym<select aria-label="Select gym" value={gym ?? ''} onChange={event => changeWorkspace(event.target.value)}>{gyms.map(item => <option key={item.gym_id} value={item.gym_id}>{item.gym_name}</option>)}</select></label>}
+      {gymsMore && <button className="text-button" disabled={workspaceLoading} onClick={() => void loadGyms(true)}>Load more gyms</button>}
+      {workspaceLoadFailed && (gym || !twoScreen) && <>
+        {gym && <p className="phase4-workspace-name" role="status">Couldn't load workspaces.</p>}
+        <button className="text-button" disabled={workspaceLoading} onClick={() => void loadGyms()}>Retry</button>
+      </>}
   </>
   async function closeSettings() {
     if (settingsBusy) return
@@ -554,7 +643,7 @@ function Phase55Dashboard({ cycleExcelBetaReview, coachDisplayName, onCoachNameS
     setSettingsDirty(false)
   }
   const settingsDialog = settingsOpen && gym && <Modal label="Workspace settings" busy={settingsBusy} onClose={closeSettings}>
-    <WorkspaceSettings api={api as typeof api & OwnerOnboardingApi} gym={gym} onBusyChange={setSettingsBusy} onDirtyChange={setSettingsDirty} onSaved={value => { onCoachNameSaved?.(value.coach.display_name); setGyms(current => current.map(item => item.gym_id === value.workspace.id ? { ...item, gym_name: value.workspace.name } : item)); void loadGyms(false, gym) }} />
+    <WorkspaceSettings api={api as typeof api & OwnerOnboardingApi} gym={gym} onBusyChange={setSettingsBusy} onDirtyChange={setSettingsDirty} onSaved={value => { onCoachNameSaved?.(value.coach.display_name); setGyms(current => current.map(item => item.gym_id === value.workspace.id ? { ...item, gym_name: value.workspace.name } : item)); void loadGyms() }} />
     <div className="dialog-actions"><button className="button outline" disabled={settingsBusy} onClick={closeSettings}>Close settings</button></div>
     {settingsConfirmation}
   </Modal>
@@ -566,13 +655,13 @@ function Phase55Dashboard({ cycleExcelBetaReview, coachDisplayName, onCoachNameS
         erase={api.eraseCoachAthleteV1} gym={erasure.gym} athlete={erasure.athlete} name={erasure.name}
         onClose={() => setErasure(null)} onErased={() => {
           if (twoScreen && erasure.athlete === shellRoute.athlete) setShellRoute({ ...shellRoute, athlete: null }, true)
-          refreshDashboardGroups()
+          refreshDashboardGroups(erasure.athlete)
           setReportRevision(value => value + 1)
           setErasureNotice({ gym: erasure.gym, text: `${erasure.name}'s data was deleted. Their cycles are under Deleted athlete in Removed clients.` })
         }} />}
       {addingAthlete && gym && <AddAthlete api={api} gymId={gym} onClose={() => setAddingAthlete(false)} onComplete={async () => { setAddingAthlete(false); refreshDashboardGroups() }} mutation={athleteMutation} setMutation={setAthleteMutation} />}
   </>
-  if (capabilityUnavailable) return <Phase55CapabilityUnavailable onSignOut={onSignOut} onRetry={() => { setCapabilityUnavailable(false); setError(null); setRetryGeneration(current => current + 1) }} />
+  if (capabilityUnavailable) return <Phase55CapabilityUnavailable onSignOut={onSignOut} retryDisabled={workspaceLoading || dashboardSearchPending} onRetry={() => { setCapabilityUnavailable(false); setRosterV4Unavailable(false); setError(null); setRetryGeneration(current => current + 1) }} />
   if (twoScreen) {
     const pick = (athlete: string) => navigateShell({ tab: 'athletes', athlete })
     const onBuilderBack = () => {
@@ -583,7 +672,7 @@ function Phase55Dashboard({ cycleExcelBetaReview, coachDisplayName, onCoachNameS
     const profile = client ? { athleteId: client.athlete_id, athleteName: client.roster_name } : null
     const profileOpen = Boolean(profileFor && client && profileFor.athleteId === client.athlete_id)
     const refreshProfileRoster = () => {
-      if (profileWorkspace.current === gym) refreshDashboardGroups()
+      if (activeGym.current === gym) refreshDashboardGroups()
     }
     const builderClients = canManageAthletes ? shellAthletes.map(athlete => ({ id: athlete.item.athlete_id, name: athlete.item.roster_name })) : []
     const openTemplate = shellTemplate?.gym === gym ? shellTemplate : null
@@ -606,14 +695,22 @@ function Phase55Dashboard({ cycleExcelBetaReview, coachDisplayName, onCoachNameS
                 setShellRoute({ tab: 'builder', athlete: record.athlete_id })
               }} />}
       </Suspense>)
-    const resolvingAthlete = shellRoute.athlete && !selectedAthlete && !error
+    const resolvingAthlete = shellRoute.athlete && !selectedAthlete && !error && !rosterFailed
       && (gym || !gymToken) && (!canResolveAthlete || moreNeeds || moreCurrent)
+    const retryRoster = () => {
+      if (!gym && workspaceLoadFailed) { void loadGyms(); return }
+      if (rosterFailures.refresh) { void refreshDashboardGroups(); return }
+      for (const group of rosterGroups) {
+        const failure = rosterFailures[group]
+        if (failure) void loadGroup(group, groupQuery.current[group], failure === 'more', group === 'needs_programming' ? needs : current)
+      }
+    }
     return <CoachShell route={shellRoute} athletes={shellAthletes} selected={selectedAthlete}
-      loading={Boolean(!error && (!gymToken || dashboardSearchPending))}
-      workspacePicker={gyms.length > 1 || gymsMore || !gym ? workspacePicker : null}
+      loading={rosterLoading} onRetryRoster={rosterFailed ? retryRoster : undefined} retryDisabled={rosterRetryDisabled}
+      workspacePicker={gyms.length > 1 || gymsMore || !gym || workspaceLoadFailed ? workspacePicker : null}
       pagination={{
-        needs: moreNeeds ? { busy: pending.needs_programming, load: () => void loadGroup('needs_programming', null, true, needs) } : undefined,
-        current: moreCurrent ? { busy: pending.current_clients, load: () => void loadGroup('current_clients', null, true, current) } : undefined,
+        needs: moreNeeds ? { busy: rosterPaginationBlocked || pending.needs_programming, load: () => void loadGroup('needs_programming', null, true, needs) } : undefined,
+        current: moreCurrent ? { busy: rosterPaginationBlocked || pending.current_clients, load: () => void loadGroup('current_clients', null, true, current) } : undefined,
       }}
       onNavigate={navigateShell} onSettings={canOpenSettings ? () => setSettingsOpen(true) : undefined}
       onAdd={canManageAthletes ? () => setAddingAthlete(true) : undefined}
@@ -624,8 +721,11 @@ function Phase55Dashboard({ cycleExcelBetaReview, coachDisplayName, onCoachNameS
       {dashboardDialogs}
       {erasureNotice && erasureNotice.gym === gym && <p className="workspace-notice" role="status">{erasureNotice.text}</p>}
       {error && <p className="workspace-error" role="alert">{error}</p>}
+      {rosterFailed && (selectedAthlete || shellRoute.tab === 'builder') && <p className="workspace-error" role="status">Couldn't load athletes. Use Retry in the athlete list.</p>}
       {resolvingAthlete ? <p role="status">Loading athlete…</p> : shellRoute.tab === 'builder' ?
-        builder || <p>{selectedAthlete ? 'Cycle building is unavailable for this athlete.' : 'Cycle building is unavailable in this workspace.'}</p> : selectedAthlete && gym ? <Fragment key={`${gym}:${selectedAthlete.item.athlete_id}`}>
+        builder || (selectedAthlete ? <header className="csh-athlete-head"><div>
+          <h1>{selectedAthlete.item.roster_name}</h1><p>Cycle building is unavailable for this athlete.</p>
+        </div></header> : <p>Cycle building is unavailable in this workspace.</p>) : selectedAthlete && gym ? <Fragment key={`${gym}:${selectedAthlete.item.athlete_id}`}>
         <AthleteHome api={api} gym={gym} athlete={selectedAthlete.item.athlete_id} today={today}
           cycle={scheduleCycle} programName={currentAssignment?.program_name ?? selectedAthlete.program} hidden={profileOpen}
           queuedState={cycleExcelBetaReview?.nextCycleApi?.queuedState} gateEpoch={cycleExcelBetaReview?.gateEpoch}
@@ -650,7 +750,7 @@ function Phase55Dashboard({ cycleExcelBetaReview, coachDisplayName, onCoachNameS
           onReportReviewed={() => setReportRevision(value => value + 1)} onClose={() => setProfileFor(null)}
           onSaved={refreshProfileRoster} onCycleClosed={refreshProfileRoster} />}
         {overviewActivity && activityApi && <OverviewActivityDialog key={overviewActivity} api={activityApi} gym={gym} activityId={overviewActivity} onClose={() => setOverviewActivity(null)} />}
-      </Fragment> : <CoachShellHome athletes={shellAthletes} today={today}
+      </Fragment> : <CoachShellHome athletes={shellAthletes} rosterLoading={rosterLoading} rosterFailed={rosterFailed} today={today}
         recentActivity={<div className="csh-activity">
           <RecentActivityPanel api={activityApi} gym={gym} />
           {gym && <PersonalTrackingInbox key={gym} api={api} gym={gym} />}
@@ -681,6 +781,10 @@ function Phase55Dashboard({ cycleExcelBetaReview, coachDisplayName, onCoachNameS
       {settingsDialog}
       {erasureNotice && erasureNotice.gym === gym && <p className="workspace-notice" role="status">{erasureNotice.text}</p>}
       {error && <p className="workspace-error" role="alert">{error}</p>}
+      {!plansFor && rosterFailures.refresh && <div className="workspace-error">
+        <p role="status">Couldn't load athletes.</p>
+        <button className="text-button" disabled={rosterRetryDisabled} onClick={() => void refreshDashboardGroups()}>Retry</button>
+      </div>}
       {plansFor ? <section className="phase55-plans" aria-label="Plans">
         <button className="text-button phase55-back" onClick={resetPlans}>← Back to clients</button>
         {plansCurrentCalendarUnavailable && <section className="phase55-recovery" role="status"><span className="phase55-recovery-mark" aria-hidden="true">!</span><div><h2>Current calendar needs review</h2><p>Your saved plans are still here. This older assignment does not have calendar information for the current view. Existing released workouts remain in history.</p></div></section>}
@@ -689,7 +793,7 @@ function Phase55Dashboard({ cycleExcelBetaReview, coachDisplayName, onCoachNameS
         {!plans ? <p className="phase55-group-state" role="status">Loading programs…</p> : plans.items.length === 0 ? <p className="phase55-empty">{plansView === 'archived' ? 'No archived programs.' : 'No programs in this view.'}</p> : <div className="phase55-plan-list">{planDates.error && <p role="alert">Program dates could not be loaded. <button className="text-button" onClick={planDates.retry}>Retry dates</button></p>}{plans.items.map(plan => <article key={plan.assignment_id}><div><h2>{plan.program_name ?? 'Plan'}</h2><p>{plan.lifecycle_bucket.replaceAll('_', ' ')} · {plan.start_on ?? 'No start date'}{plan.end_on ? ` – ${plan.end_on}` : ''}</p>{planDates.items.find(item => item.program_id === plan.program_id) && <ProgramPublicationSummary item={planDates.items.find(item => item.program_id === plan.program_id)!} />}</div><div className="phase6-plan-actions">{plan.program_id && <button className="button outline" onClick={() => setViewingAssignment(plan.assignment_id)}>View details</button>}{'archive_eligible' in plan && plan.archive_eligible && <button className="button outline" onClick={() => setArchiveDialog({ action: plansView === 'archived' ? 'restore' : 'archive', plan })}>{plansView === 'archived' ? 'Restore' : 'Archive'}</button>}{'archive_blocker' in plan && plan.archive_blocker === 'current_program' && <small>End the current plan explicitly before archiving it. Saved workouts and history are retained.</small>}{'archive_blocker' in plan && plansView === 'archived' && plan.archive_blocker === 'restore_state_missing' && <small>Restore unavailable because this older archive has no recorded previous state.</small>}</div></article>)}</div>}
         {viewingAssignment && plans?.items.some(item => item.assignment_id === viewingAssignment) && <div className="phase55-plan-details"><button className="text-button" onClick={() => setViewingAssignment(null)}>Close details</button><ExistingPlanViewer api={api as Partial<Phase5CorrectionApi>} assignmentId={viewingAssignment} athleteName={plansAthleteName ?? undefined} /></div>}
         {plans?.has_more && <button className="button outline" onClick={() => void loadPlans(true)}>Load more plans</button>}
-      </section> : <div className="phase9-home-layout">{gym && <MaxReportInbox key={gym} api={api as Partial<BacklogRevisionApi>} gym={gym} refreshKey={reportRevision} onOpen={report => setProfileFor({ athleteId: report.athlete_id, athleteName: report.athlete_name, initialTab: 'maxes', reportId: report.report_id })} />}<section className="phase55-dashboard-body phase8-roster" aria-label="Client roster"><div className="phase8-roster-toolbar"><label className="phase55-search"><span>Search roster</span><input aria-label="Search client roster" placeholder="Search by client name" value={search.needs} onChange={event => { const value = event.target.value; setSearch({ needs: value, current: value }); scheduleGroup('needs_programming', value); scheduleGroup('current_clients', value) }} /></label><div className="phase8-roster-filters" role="group" aria-label="Filter roster">{([['all', 'All'], ['needs_programming', 'Needs program'], ['draft', 'Draft'], ['programmed', 'Programmed']] as const).map(([key, label]) => <button key={key} className={rosterFilter === key ? 'selected' : ''} aria-pressed={rosterFilter === key} onClick={() => setRosterFilter(key)}>{label}<span>{key === 'all' ? rosterClients.length : rosterClients.filter(entry => clientState(entry).key === key).length}</span></button>)}</div></div>{!needs || !current ? <p className="phase55-group-state" role="status">{dashboardSearchPending ? 'Searching clients…' : 'Loading clients…'}</p> : filteredRoster.length === 0 ? showWelcome ? <section className="owner-welcome"><h2>Your workspace is ready{coachDisplayName ? `, ${coachDisplayName}` : ''}.</h2><p>Add your first athlete to start managing their training.</p><div className="dialog-actions"><button className="button primary" onClick={() => setAddingAthlete(true)}>Add first athlete</button></div></section> : <p className="phase55-empty">No clients match this view.</p> : <div className="phase8-roster-list roster-table-wrap"><table className="roster-table"><thead><tr><th scope="col">Client</th><th scope="col">Current program</th><th scope="col">Cycle</th><th scope="col">Last workout</th><th scope="col">Status</th><th scope="col"><span className="roster-sr">Actions</span></th></tr></thead><tbody>{filteredRoster.map(entry => { const state = clientState(entry); const program = clientProgram(entry.item); const cycle = cycleProgress(entry.item.current_assignment?.start_on ?? null, entry.item.current_assignment?.end_on ?? null, today); const last = lastWorkouts?.gym === gym ? lastWorkouts.items.get(entry.item.athlete_id) : undefined; return <tr key={entry.item.athlete_id} className="roster-table-row" onClick={event => { if (!(event.target as HTMLElement).closest('button, a, details, summary, input, select')) selectClient(entry.item) }}>
+      </section> : <div className="phase9-home-layout">{gym && <MaxReportInbox key={gym} api={api as Partial<BacklogRevisionApi>} gym={gym} refreshKey={reportRevision} onOpen={report => setProfileFor({ athleteId: report.athlete_id, athleteName: report.athlete_name, initialTab: 'maxes', reportId: report.report_id })} />}<section className="phase55-dashboard-body phase8-roster" aria-label="Client roster"><div className="phase8-roster-toolbar"><label className="phase55-search"><span>Search roster</span><input aria-label="Search client roster" placeholder="Search by client name" disabled={rosterPaginationBlocked} value={search.needs} onChange={event => { const value = event.target.value; setSearch({ needs: value, current: value }); scheduleGroup('needs_programming', value); scheduleGroup('current_clients', value) }} /></label><div className="phase8-roster-filters" role="group" aria-label="Filter roster">{([['all', 'All'], ['needs_programming', 'Needs program'], ['draft', 'Draft'], ['programmed', 'Programmed']] as const).map(([key, label]) => <button key={key} className={rosterFilter === key ? 'selected' : ''} aria-pressed={rosterFilter === key} onClick={() => setRosterFilter(key)}>{label}<span>{key === 'all' ? rosterClients.length : rosterClients.filter(entry => clientState(entry).key === key).length}</span></button>)}</div></div>{!needs || !current ? <p className="phase55-group-state" role="status">{dashboardSearchPending ? 'Searching clients…' : 'Loading clients…'}</p> : filteredRoster.length === 0 ? showWelcome ? <section className="owner-welcome"><h2>Your workspace is ready{coachDisplayName ? `, ${coachDisplayName}` : ''}.</h2><p>Add your first athlete to start managing their training.</p><div className="dialog-actions"><button className="button primary" onClick={() => setAddingAthlete(true)}>Add first athlete</button></div></section> : <p className="phase55-empty">No clients match this view.</p> : <div className="phase8-roster-list roster-table-wrap"><table className="roster-table"><thead><tr><th scope="col">Client</th><th scope="col">Current program</th><th scope="col">Cycle</th><th scope="col">Last workout</th><th scope="col">Status</th><th scope="col"><span className="roster-sr">Actions</span></th></tr></thead><tbody>{filteredRoster.map(entry => { const state = clientState(entry); const program = clientProgram(entry.item); const cycle = cycleProgress(entry.item.current_assignment?.start_on ?? null, entry.item.current_assignment?.end_on ?? null, today); const last = lastWorkouts?.gym === gym ? lastWorkouts.items.get(entry.item.athlete_id) : undefined; return <tr key={entry.item.athlete_id} className="roster-table-row" onClick={event => { if (!(event.target as HTMLElement).closest('button, a, details, summary, input, select')) selectClient(entry.item) }}>
               <th scope="row"><button className="phase8-roster-row" onClick={() => selectClient(entry.item)}><span className="phase55-avatar" aria-hidden="true">{initials(entry.item.roster_name)}</span><strong>{entry.item.roster_name}</strong></button></th>
               <td>{program ?? <span className="roster-muted">{state.key === 'needs_programming' ? 'No current program' : 'Program needs review'}</span>}</td>
               <td>{cycle ? <span className="roster-cycle"><span className="roster-bar" aria-hidden="true"><i style={{ width: `${Math.round(cycle.fraction * 100)}%` }} /></span>{cycle.label}</span> : <span className="roster-muted">—</span>}</td>
@@ -702,7 +806,7 @@ function Phase55Dashboard({ cycleExcelBetaReview, coachDisplayName, onCoachNameS
                   setErasure({ gym: selectedGym.gym_id, athlete: entry.item.athlete_id, name: entry.item.roster_name })
                 }}>Delete athlete's data</button>}
               </>}</div></details></div></td>
-            </tr>})}</tbody></table></div>}<div className="phase8-load-more">{needs?.has_more && (rosterFilter === 'all' || rosterFilter !== 'programmed') && <button className="button outline" disabled={pending.needs_programming} onClick={() => void loadGroup('needs_programming', groupQuery.current.needs_programming, true, needs)}>Load more clients needing programming</button>}{current?.has_more && (rosterFilter === 'all' || rosterFilter === 'programmed') && <button className="button outline" disabled={pending.current_clients} onClick={() => void loadGroup('current_clients', groupQuery.current.current_clients, true, current)}>Load more programmed clients</button>}</div></section><div>{gym && <PersonalTrackingInbox key={gym} api={api} gym={gym} />}<RecentActivityPanel api={activityApi} gym={gym} /></div> </div>}
+            </tr>})}</tbody></table></div>}<div className="phase8-load-more">{needs?.has_more && (rosterFilter === 'all' || rosterFilter !== 'programmed') && <button className="button outline" disabled={rosterPaginationBlocked || pending.needs_programming} onClick={() => void loadGroup('needs_programming', groupQuery.current.needs_programming, true, needs)}>Load more clients needing programming</button>}{current?.has_more && (rosterFilter === 'all' || rosterFilter === 'programmed') && <button className="button outline" disabled={rosterPaginationBlocked || pending.current_clients} onClick={() => void loadGroup('current_clients', groupQuery.current.current_clients, true, current)}>Load more programmed clients</button>}</div></section><div>{gym && <PersonalTrackingInbox key={gym} api={api} gym={gym} />}<RecentActivityPanel api={activityApi} gym={gym} /></div> </div>}
 
 
       {archiveDialog && <ProgramArchiveDialog action={archiveDialog.action} programName={archiveDialog.plan.program_name ?? 'this program'} busy={plansMutation !== null} onConfirm={() => void mutateProgramArchive()} onClose={() => setArchiveDialog(null)} />}

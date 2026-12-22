@@ -175,6 +175,16 @@
   cursor: pointer;
 }
 
+.csh-list .csh-athlete-name {
+  min-width: 0;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+  white-space: normal;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+.csh-rail .csh-list .csh-retry { justify-self: start; border-color: var(--border-strong); }
 .csh-list button:hover { background: var(--surface-subtle); }
 .csh-list button[aria-current] { border-color: var(--gold); background: var(--surface); }
 .csh-list p { color: var(--text-muted); font-size: 13px; }
@@ -255,6 +265,7 @@
   margin-bottom: 18px;
 }
 
+.csh-athlete-head > div { min-width: 0; overflow-wrap: anywhere; }
 .csh-athlete-head p:not(.eyebrow) { margin: 0; color: var(--text-muted); }
 .csh-athlete-head p .phase8-status { margin-left: 4px; }
 .csh-athlete-head .phase8-status.programmed, .csh-attention .phase8-status.programmed { color: var(--green-text); }

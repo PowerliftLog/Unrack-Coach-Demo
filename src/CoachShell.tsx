@@ -155,11 +155,13 @@ function StatusBadge({ status }: { status: ShellAthlete['status'] }) {
   return <span className={`phase8-status ${status.key}`}>{status.label}</span>
 }
 
-export function CoachShell({ route, athletes, selected, loading, workspacePicker, pagination, onNavigate, onAdd, onRemoved, onSettings, onSignOut, children }: {
+export function CoachShell({ route, athletes, selected, loading, onRetryRoster, retryDisabled, workspacePicker, pagination, onNavigate, onAdd, onRemoved, onSettings, onSignOut, children }: {
   route: CoachShellRoute
   athletes: ShellAthlete[]
   selected: ShellAthlete | null
   loading: boolean
+  onRetryRoster?(): void
+  retryDisabled?: boolean
   workspacePicker?: ReactNode
   pagination?: { needs?: { busy: boolean; load(): void }; current?: { busy: boolean; load(): void } }
   onNavigate(route: CoachShellRoute): void
@@ -207,16 +209,22 @@ export function CoachShell({ route, athletes, selected, loading, workspacePicker
         <input type="search" aria-label="Search athletes" placeholder="Search athletes" value={search} onChange={event => setSearch(event.target.value)} />
         <div className="csh-chips" role="group" aria-label="Filter athletes">
           {filters.map(([key, label]) => <button key={key} aria-pressed={filter === key} onClick={() => setFilter(key)}>
-            {label} <span>{counts[key]}</span>
+            {label}{!loading && !onRetryRoster && <> <span>{counts[key]}</span></>}
           </button>)}
         </div>
         <nav className="csh-list" aria-label="Athlete list">
           {shown.map(athlete => <button key={athlete.item.athlete_id}
+            aria-label={athlete.item.roster_name}
+            aria-description={athlete.status.label}
+            title={athlete.item.roster_name}
             aria-current={athlete.item.athlete_id === selected?.item.athlete_id ? 'page' : undefined}
             onClick={() => onNavigate({ ...route, athlete: athlete.item.athlete_id })}>
-            <span>{athlete.item.roster_name}</span><StatusBadge status={athlete.status} />
+            <span className="csh-athlete-name">{athlete.item.roster_name}</span><StatusBadge status={athlete.status} />
           </button>)}
-          {shown.length === 0 && (loading ? <p role="status">Loading athletes…</p> : <p>No athletes match.</p>)}
+          {onRetryRoster && <><p role="status">Couldn't load athletes.</p><button className="csh-retry" disabled={retryDisabled} onClick={onRetryRoster}>Retry</button></>}
+          {loading && !onRetryRoster && <p role="status">Loading athletes…</p>}
+          {!loading && !onRetryRoster && shown.length === 0 && <p>{query || filter !== 'all' || athletes.length > 0
+            ? 'No athletes match.' : onAdd ? 'No athletes yet. Add your first athlete.' : 'No athletes yet.'}</p>}
           {filter !== 'programmed' && pagination?.needs && <button disabled={pagination.needs.busy} onClick={pagination.needs.load}>Load more clients needing programming</button>}
           {(filter === 'all' || filter === 'programmed') && pagination?.current && <button disabled={pagination.current.busy} onClick={pagination.current.load}>Load more programmed clients</button>}
         </nav>
@@ -302,8 +310,10 @@ export function CoachShellAthleteHeader({ athlete, programLine, nextProgramLine,
   </header>
 }
 
-export function CoachShellHome({ athletes, today, recentActivity, api, gym, reportRevision, onPick, onReport }: {
+export function CoachShellHome({ athletes, rosterLoading, rosterFailed, today, recentActivity, api, gym, reportRevision, onPick, onReport }: {
   athletes: ShellAthlete[]
+  rosterLoading: boolean
+  rosterFailed: boolean
   today: string
   recentActivity: ReactNode
   api: Partial<BacklogRevisionApi>
@@ -332,7 +342,9 @@ export function CoachShellHome({ athletes, today, recentActivity, api, gym, repo
         {needsProgram.map(athlete => row(athlete, 'Needs a program'))}
         {endingSoon.map(({ athlete, end }) => row(athlete, <>Cycle ends <time dateTime={end}>{new Date(`${end}T12:00:00`).toLocaleDateString(undefined, { month: 'short', day: 'numeric' })}</time></>))}
         {gym && <MaxReportInbox key={gym} api={api} gym={gym} refreshKey={reportRevision} onOpen={onReport} />}
-        {!needsProgram.length && !endingSoon.length && <p className="hub-caption">No athletes need a program or have a cycle ending this week.</p>}
+        {rosterFailed ? <p className="hub-caption" role="status">Couldn't check which athletes need a program or have a cycle ending this week.</p>
+          : rosterLoading ? <p className="hub-caption" role="status">Loading athletes…</p>
+            : !needsProgram.length && !endingSoon.length && <p className="hub-caption">No athletes need a program or have a cycle ending this week.</p>}
       </section>
     </div>
   </>

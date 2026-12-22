@@ -15,7 +15,7 @@ import './athlete-home.css'
 type Api = AthleteHomeAssignmentApi & Partial<CoachOverviewApi & Pick<PercentageProgrammingApi, 'getCoachAthleteCalendarV1' | 'getCoachAthleteMetricsV1' | 'getAthleteTrackingV1'>>
 type AthleteScope = { api: Api; gym: string; athlete: string }
 
-const activityDate = new Intl.DateTimeFormat(undefined, { month: 'short', day: 'numeric', timeZone: 'UTC' })
+const activityDate = (timestamp: string) => new Date(timestamp).toLocaleDateString(undefined, { month: 'short', day: 'numeric' })
 const weekday = new Intl.DateTimeFormat(undefined, { weekday: 'short', timeZone: 'UTC' })
 const weight = new Intl.NumberFormat(undefined, { maximumFractionDigits: 1 })
 const fullWeekday = new Intl.DateTimeFormat('en-US', { weekday: 'long', timeZone: 'UTC' })
@@ -157,11 +157,11 @@ function WorkoutRows({ items, onActivity }: ActivityProps & { items: CoachRecent
   return <ul className="ah-list">
     {items.map(item => <li key={item.activity_id}>
       {item.outcome === 'reset' ? <div className="ah-workout-row ah-reset-row">
-        <time className="ah-meta" dateTime={item.performed_at}>{activityDate.format(Date.parse(item.performed_at))}</time>
+        <time className="ah-meta" dateTime={item.performed_at}>{activityDate(item.performed_at)}</time>
         <strong title={item.day_label}>{item.day_label}</strong>
         <span className="ah-outcome" aria-hidden="true">↺</span>
       </div> : <button type="button" className="ah-workout-row" onClick={() => onActivity(item)}>
-        <time className="ah-meta" dateTime={item.performed_at}>{activityDate.format(Date.parse(item.performed_at))}</time>
+        <time className="ah-meta" dateTime={item.performed_at}>{activityDate(item.performed_at)}</time>
         <strong title={item.day_label}>{item.day_label}</strong>
         <span className="ah-outcome" data-state={item.outcome}>{dayStatus[item.outcome]}</span>
         <span aria-hidden="true">›</span>
